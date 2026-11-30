@@ -10,6 +10,7 @@ add_executable(KoreanFontsTest
   ${REPO_ROOT}/lib/EpdFont/EpdFontFamily.cpp
   ${REPO_ROOT}/lib/EpdFont/SdCardFont.cpp
   ${REPO_ROOT}/lib/EpdFont/FontDecompressor.cpp
+  ${REPO_ROOT}/freeink-sdk/libs/font/FreeInkFont/src/FontAlloc.c
   ${REPO_ROOT}/lib/InflateReader/InflateReader.cpp
   ${REPO_ROOT}/lib/Utf8/Utf8.cpp
   ${REPO_ROOT}/lib/I18n/I18n.cpp
@@ -19,6 +20,7 @@ add_executable(KoreanFontsTest
 add_dependencies(KoreanFontsTest I18nTest)
 target_include_directories(KoreanFontsTest PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/stubs
+  ${REPO_ROOT}/freeink-sdk/libs/font/FreeInkFont/include
   ${REPO_ROOT}/test/xtc_memory/stubs
   ${CMAKE_BINARY_DIR}/i18n/generated
   ${REPO_ROOT}/src ${REPO_ROOT}/lib/I18n

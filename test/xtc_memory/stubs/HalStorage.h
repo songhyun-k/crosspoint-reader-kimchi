@@ -7,6 +7,7 @@
 #include <limits>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace storage_test {
@@ -30,6 +31,14 @@ class HalFile {
   ~HalFile() { close(); }
   HalFile(const HalFile&) = delete;
   HalFile& operator=(const HalFile&) = delete;
+  HalFile& operator=(HalFile&& other) noexcept {
+    if (this != &other) {
+      close();
+      bytes_ = std::exchange(other.bytes_, nullptr);
+      offset_ = std::exchange(other.offset_, 0);
+    }
+    return *this;
+  }
 
   bool open(const std::string& path) {
     close();

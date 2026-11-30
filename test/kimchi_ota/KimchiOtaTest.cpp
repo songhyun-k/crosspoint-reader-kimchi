@@ -24,7 +24,7 @@ uint16_t chip = 5;
 // Network and silicon writes are mocked; versioning, streaming JSON, update
 // state, chip/board checks and the board-tag scanner are production code.
 bool HttpDownloader::fetchUrl(const std::string& url, const DataCallback& callback, const std::string&,
-                              const std::string&) {
+                              const std::string&, const std::vector<Header>&) {
   ota_test::lastUrl = url;
   if (!ota_test::networkOk) return false;
   const bool release = url == kimchi_release::LATEST_URL;
@@ -118,16 +118,17 @@ TEST_F(KimchiOtaTest, UsesKimchiLatestAndTheRealCompiledBoardTag) {
   EXPECT_EQ(ota_test::powerSave, WIFI_PS_MIN_MODEM);
 }
 
-TEST_F(KimchiOtaTest, EqualAndOlderReleasesAreNotInstallable) {
+TEST_F(KimchiOtaTest, OnlyAnInstalledReleaseCandidateCanUpgradeToTheEqualStableVersion) {
   const auto original = ota_test::json;
   for (const std::string& tag :
        {std::string(TEST_CURRENT_VERSION), "v" + std::string(TEST_CURRENT_VERSION), std::string("0.0.0-kimchi.0")}) {
     ota_test::json = original;
     replaceAll(ota_test::json, TEST_LATEST_VERSION, tag);
     OtaUpdater updater;
-    EXPECT_EQ(updater.checkForUpdate(), OtaUpdater::NO_UPDATE);
-    EXPECT_FALSE(updater.isUpdateNewer());
-    EXPECT_EQ(updater.installUpdate(), OtaUpdater::UPDATE_OLDER_ERROR);
+    const bool promotesRc = std::string(TEST_BOARD_NAME) == "x4c" && tag != "0.0.0-kimchi.0";
+    EXPECT_EQ(updater.checkForUpdate(), promotesRc ? OtaUpdater::OK : OtaUpdater::NO_UPDATE);
+    EXPECT_EQ(updater.isUpdateNewer(), promotesRc);
+    if (!promotesRc) EXPECT_EQ(updater.installUpdate(), OtaUpdater::UPDATE_OLDER_ERROR);
   }
   EXPECT_EQ(ota_test::begins, 0u);
 }

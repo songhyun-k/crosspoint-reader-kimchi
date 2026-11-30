@@ -52,8 +52,9 @@ bool XtcReaderActivity::handleFormatInput() {
   }
 
   // Enter chapter selection activity on Confirm release or touch menu gesture
-  if (mappedInput.wasReleased(MappedInputManager::Button::Confirm) ||
-      ReaderUtils::isTouchMenuGesture(renderer, mappedInput)) {
+  const bool touchMenu = ReaderUtils::isTouchMenuGesture(renderer, mappedInput);
+  if (mappedInput.wasReleased(MappedInputManager::Button::Confirm) || touchMenu) {
+    if (touchMenu && xtc->hasChapters() && !xtc->getChapters().empty()) haptic_feedback::touchAction();
     openChapterSelection();
     return true;
   }
@@ -160,7 +161,9 @@ void XtcReaderActivity::renderPage() {
   renderer.clearScreen();
 
   if (bitDepth == 2) {
-    const size_t pageBufferSize = ((static_cast<size_t>(pageWidth) * pageHeight + 7) / 8) * 2;
+    const size_t colBytes = (static_cast<size_t>(pageHeight) + 7) / 8;
+    const size_t planeSize = static_cast<size_t>(pageWidth) * colBytes;
+    const size_t pageBufferSize = planeSize * 2;
     auto pageBuffer = xtc::allocateGrayscalePage(pageBufferSize, renderer.getFontCacheManager());
     if (!pageBuffer) {
       LOG_ERR("XTR", "Page allocation failed after cache release and one retry (%u bytes)", pageBufferSize);
@@ -173,10 +176,8 @@ void XtcReaderActivity::renderPage() {
       showError(StrId::STR_PAGE_LOAD_ERROR);
       return;
     }
-    const size_t planeSize = (static_cast<size_t>(pageWidth) * pageHeight + 7) / 8;
     const uint8_t* plane1 = pageBuffer.get();
     const uint8_t* plane2 = plane1 + planeSize;
-    const size_t colBytes = (pageHeight + 7) / 8;
 
     auto getPixelValue = [&](uint16_t x, uint16_t y) -> uint8_t {
       const size_t colIndex = pageWidth - 1 - x;
@@ -202,7 +203,7 @@ void XtcReaderActivity::renderPage() {
       // the display sync, so only the gentle reinforcement cells fire).
       // Combined-base panels (Paper Mono) instead defer the base so the gray
       // planes below join it in one waveform.
-      if (renderer.combinesGrayscaleBase()) {
+      if (renderer.grayscaleCapabilities().base == HalDisplay::GrayscaleBase::Combined) {
         renderer.displayGrayscaleBase(HalDisplay::HALF_REFRESH);
       } else {
         renderer.displayBuffer(HalDisplay::HALF_REFRESH);
@@ -249,6 +250,7 @@ void XtcReaderActivity::renderPage() {
     renderer.cleanupGrayscaleWithFrameBuffer();
 
     LOG_DBG("XTR", "Rendered page %lu/%lu (2-bit grayscale)", currentPage + 1, xtc->getPageCount());
+    markPageRendered();
     return;
   } else {
     const size_t bandBytes = ((static_cast<size_t>(pageWidth) + 7) / 8) * xtc::MONO_STREAM_ROWS;
@@ -274,6 +276,7 @@ void XtcReaderActivity::renderPage() {
   ReaderUtils::displayWithRefreshCycle(renderer, pagesUntilFullRefresh);
 
   LOG_DBG("XTR", "Rendered page %lu/%lu (%u-bit)", currentPage + 1, xtc->getPageCount(), bitDepth);
+  markPageRendered();
 }
 
 bool XtcReaderActivity::pageTurn(bool isForward) {
@@ -351,6 +354,8 @@ ScreenshotInfo XtcReaderActivity::getScreenshotInfo() const {
     info.totalPages = pageCount;
     uint32_t clampedPage = (pageCount > 0 && currentPage >= pageCount) ? pageCount - 1 : currentPage;
     info.progressPercent = pageCount > 0 ? xtc->calculateProgress(clampedPage) : 0;
+    // XTC progress already counts the visible page as read.
+    info.endProgressPercent = info.progressPercent;
     info.currentPage = static_cast<int>(clampedPage) + 1;
   } else {
     info.currentPage = currentPage + 1;

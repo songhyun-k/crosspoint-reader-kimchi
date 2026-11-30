@@ -16,8 +16,15 @@ configure_file(
   @ONLY
 )
 
-foreach(BOARD IN ITEMS x4 sticky x4pro papermono)
+foreach(BOARD IN ITEMS x4 sticky x4pro x4c papermono metalio_eink4 eego_a4 picco)
   string(TOUPPER "${BOARD}" BOARD_FLAG)
+  if(BOARD STREQUAL "x4c")
+    set(BOARD_FLAG X4CLASSIC)
+  endif()
+  set(TEST_DISPLAY_VERSION "${KIMCHI_VERSION}-dev-test-${BOARD}")
+  if(BOARD STREQUAL "x4c")
+    set(TEST_DISPLAY_VERSION "${KIMCHI_VERSION}-rc+abcdef0")
+  endif()
   set(TARGET "KimchiOtaTest_${BOARD}")
   add_executable(${TARGET}
     KimchiOtaTest.cpp
@@ -25,18 +32,20 @@ foreach(BOARD IN ITEMS x4 sticky x4pro papermono)
     ${REPO_ROOT}/src/network/OtaUpdater.cpp
     ${REPO_ROOT}/src/network/FirmwareBoardTag.cpp
     ${REPO_ROOT}/lib/JsonParser/ReleaseJsonParser.cpp
-    ${REPO_ROOT}/lib/JsonParser/StreamingJsonParser.cpp
+    ${REPO_ROOT}/freeink-sdk/libs/network/JsonSax/src/StreamingJsonParser.cpp
   )
   target_include_directories(${TARGET} PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/stubs
     ${REPO_ROOT}/test/xtc_memory/stubs
     ${REPO_ROOT}/src/network
     ${REPO_ROOT}/lib/JsonParser
+    ${REPO_ROOT}/freeink-sdk/libs/network/JsonSax/include
+    ${REPO_ROOT}/lib/Memory
   )
   target_compile_definitions(${TARGET} PRIVATE
     FREEINK_DEVICE_${BOARD_FLAG}=1
     CROSSPOINT_RELEASE_VERSION="${KIMCHI_VERSION}"
-    CROSSPOINT_VERSION="${KIMCHI_VERSION}-dev-test-${BOARD}"
+    CROSSPOINT_VERSION="${TEST_DISPLAY_VERSION}"
     OTA_FIXTURE_PATH="${CMAKE_CURRENT_BINARY_DIR}/latest.json"
     TEST_BOARD_NAME="${BOARD}"
     TEST_CURRENT_VERSION="${KIMCHI_VERSION}"

@@ -88,12 +88,17 @@ TEST(KoreanFontsTest, PrewarmAndCacheReleaseReproduceTheSamePackedRaster) {
 
 TEST(KoreanFontsTest, PointSizeAndLegacyFamilyPoliciesStayConsistent) {
   EXPECT_EQ(readerFontPointSizes(nullptr, "", KOPUB_READER_FAMILY), std::vector<uint8_t>({14}));
-  EXPECT_EQ(readerFontPointSizes(nullptr, "", 0), std::vector<uint8_t>({12, 14, 16, 18}));
+  EXPECT_EQ(builtinReaderFamilyIndex(1), 0);
+  EXPECT_EQ(builtinReaderFamilyIndex(KOPUB_READER_FAMILY), 1);
+  EXPECT_EQ(readerFontPointSizes(nullptr, "", 1), std::vector<uint8_t>({12, 14, 16, 18}));
   EXPECT_EQ(snapToBuiltinPointSize(18, KOPUB_READER_FAMILY), 14);
   SdCardFontRegistry registry;
   registry.families.push_back({"KoPubBatang", {12, 14, 16, 18}});
   EXPECT_EQ(readerFontPointSizes(&registry, "KoPubBatang", KOPUB_READER_FAMILY),
             std::vector<uint8_t>({12, 14, 16, 18}));
+  registry.families.push_back({"Vector", {}, true});
+  EXPECT_EQ(readerFontPointSizes(&registry, "Vector", KOPUB_READER_FAMILY),
+            std::vector<uint8_t>({8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22}));
   EXPECT_EQ(readerFontPointSizes(&registry, "missing", KOPUB_READER_FAMILY), std::vector<uint8_t>({14}));
 }
 

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Arduino.h>
+#include <GrayscaleCapabilities.h>
 
 #include <array>
 #include <cstring>
@@ -9,6 +10,10 @@
 // clips strips and writes every framebuffer bit. No physical I/O occurs.
 class HalDisplay {
  public:
+  using GrayscaleMode = freeink::GrayscaleMode;
+  using GrayscaleCapabilities = freeink::GrayscaleCapabilities;
+  using GrayscaleBase = freeink::GrayscaleBase;
+  using GrayscaleEncoding = freeink::GrayscaleEncoding;
   enum RefreshMode { FULL_REFRESH, HALF_REFRESH, FAST_REFRESH };
   static constexpr uint16_t DISPLAY_WIDTH = 800;
   static constexpr uint16_t DISPLAY_HEIGHT = 480;
@@ -35,6 +40,11 @@ class HalDisplay {
     return pixels.data();
   }
   void returnFrameBufferStorage() {}
+  GrayscaleCapabilities grayscaleCapabilities(GrayscaleMode mode) const {
+    return {mode == GrayscaleMode::Overlay ? GrayscaleEncoding::OverlayMasks : GrayscaleEncoding::AbsolutePlanes,
+            GrayscaleBase::Separate, true};
+  }
+  bool displayGrayscaleBase(GrayscaleMode, RefreshMode, bool) { return true; }
   void displayGrayscaleBase(RefreshMode = HALF_REFRESH, bool = false) {}
   void preconditionGrayscale() {}
   void preconditionGrayscale(uint16_t, uint16_t, uint16_t, uint16_t) {}

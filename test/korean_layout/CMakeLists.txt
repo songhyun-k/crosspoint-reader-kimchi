@@ -1,17 +1,14 @@
-# Share the real renderer sources and its memory-only HAL from F03. Text layout,
-# TextBlock arenas, XML parsing and CSS are real production implementations.
+# Use the same production parser and renderer sources with the memory-only HAL.
 get_target_property(RENDERER_TEST_SOURCES SyntheticBoldTest SOURCES)
 list(FILTER RENDERER_TEST_SOURCES INCLUDE REGEX "^/")
 get_target_property(RENDERER_TEST_INCLUDES SyntheticBoldTest INCLUDE_DIRECTORIES)
+get_target_property(PARSER_TEST_SOURCES ChapterHtmlSlimParserTest SOURCES)
+list(FILTER PARSER_TEST_SOURCES INCLUDE REGEX "/lib/Epub/")
+list(FILTER PARSER_TEST_SOURCES EXCLUDE REGEX "/ImageToFramebufferDecoder.cpp$")
 add_executable(KoreanLayoutTest KoreanLayoutTest.cpp ParserIoStubs.cpp
   ${RENDERER_TEST_SOURCES}
-  ${REPO_ROOT}/lib/Epub/Epub/ParsedText.cpp
+  ${PARSER_TEST_SOURCES}
   ${REPO_ROOT}/lib/Epub/Epub/Section.cpp
-  ${REPO_ROOT}/lib/Epub/Epub/Page.cpp
-  ${REPO_ROOT}/lib/Epub/Epub/blocks/TextBlock.cpp
-  ${REPO_ROOT}/lib/Epub/Epub/parsers/ChapterHtmlSlimParser.cpp
-  ${REPO_ROOT}/lib/Epub/Epub/css/CssParser.cpp
-  ${REPO_ROOT}/lib/Epub/Epub/converters/ImageDimsProbe.cpp
   ${REPO_ROOT}/lib/Epub/Epub/htmlEntities.cpp
   ${REPO_ROOT}/lib/Epub/Epub/hyphenation/Hyphenator.cpp
   ${REPO_ROOT}/lib/Epub/Epub/hyphenation/HyphenationCommon.cpp
@@ -22,7 +19,7 @@ target_include_directories(KoreanLayoutTest PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/stubs
   ${RENDERER_TEST_INCLUDES}
   ${REPO_ROOT}/test/chapter_html_slim_parser/stubs
-  ${REPO_ROOT}/lib/Epub ${REPO_ROOT}/lib/Serialization ${REPO_ROOT}/lib/XmlParserUtils
+  ${REPO_ROOT}/lib/AsciiText ${REPO_ROOT}/lib/Epub ${REPO_ROOT}/lib/Serialization ${REPO_ROOT}/lib/XmlParserUtils
   ${REPO_ROOT}/lib/Epub/Epub/hyphenation ${REPO_ROOT}/src
 )
 target_compile_definitions(KoreanLayoutTest PRIVATE CP_HYPHENATION_LANGS=0 XML_GE=0 XML_CONTEXT_BYTES=1024)

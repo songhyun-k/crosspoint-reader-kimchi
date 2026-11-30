@@ -16,12 +16,12 @@
 #include <vector>
 
 namespace {
-bool failNextArray = false;
+unsigned failingArrays = 0;
 using Style = EpdFontFamily::Style;
 constexpr Style R = EpdFontFamily::REGULAR;
 constexpr Style B = EpdFontFamily::BOLD;
 struct Line {
-  std::shared_ptr<TextBlock> block;
+  const TextBlock* block;
   uint32_t offset;
 };
 std::string contents(const std::vector<Line>& lines) {
@@ -44,28 +44,32 @@ class KoreanLayoutTest : public testing::Test {
   GfxRenderer renderer{panel};
   EpdFont body{&kimchi_batang_14_regular};
   std::vector<Line> lines;
+  std::vector<std::unique_ptr<TextBlock>> ownedLines;
   std::vector<std::unique_ptr<Page>> pages;
   void SetUp() override {
     storage_test::reset();
-    failNextArray = false;
+    failingArrays = 0;
     renderer.begin();
-    renderer.insertFont(1, EpdFontFamily(&body));
+    renderer.insertFont(1, EpdFontFamily(14, &body));
     renderer.setOrientation(GfxRenderer::LandscapeCounterClockwise);
   }
-  void TearDown() override { failNextArray = false; }
+  void TearDown() override { failingArrays = 0; }
   void layout(ParsedText& text, uint16_t width, bool last = true) {
     text.layoutAndExtractLines(
         renderer, 1, width,
-        [this](std::shared_ptr<TextBlock> block, uint32_t offset) { lines.push_back({std::move(block), offset}); },
+        [this](std::unique_ptr<TextBlock> block, uint32_t offset) {
+          lines.push_back({block.get(), offset});
+          ownedLines.push_back(std::move(block));
+        },
         last);
   }
   bool parse(const std::string& content, uint16_t width = 220, uint16_t height = 150, bool characterWrap = true,
-             bool paragraphIndent = false, bool embeddedStyle = true) {
+             uint8_t spaces = 2, bool embeddedStyle = true, bool extraParagraphSpacing = true) {
     const std::string path = "chapter.xhtml";
     const std::string html = "<html><body>" + content + "</body></html>";
     storage_test::files[path] = std::vector<uint8_t>(html.begin(), html.end());
     ChapterHtmlSlimParser parser(
-        nullptr, path, renderer, 1, 1.0f, true, 0, width, height, false, false,
+        nullptr, path, renderer, 1, 1.0f, extraParagraphSpacing, 0, width, height, false, false,
         [this](std::unique_ptr<Page> page, uint16_t, uint16_t, uint32_t offset) {
           if (!page) return;
           for (const auto& element : page->elements) {
@@ -75,7 +79,8 @@ class KoreanLayoutTest : public testing::Test {
           }
           pages.push_back(std::move(page));
         },
-        embeddedStyle, "", "", 0, {}, nullptr, nullptr, characterWrap, paragraphIndent);
+        embeddedStyle, "", "", 0, {}, nullptr, nullptr, characterWrap);
+    parser.setParagraphIndentSpaces(spaces);
     return parser.parseAndBuildPages();
   }
 };
@@ -84,15 +89,15 @@ class KoreanLayoutTest : public testing::Test {
 // Only the fallible array allocation used by TextBlock's arena is injected.
 // Successful allocations still use the matching standard new[]/delete[] pair.
 void* operator new[](std::size_t size, const std::nothrow_t&) noexcept {
-  if (failNextArray) {
-    failNextArray = false;
+  if (failingArrays) {
+    --failingArrays;
     return nullptr;
   }
   return ::operator new[](size);
 }
 
 TEST_F(KoreanLayoutTest, RepeatedSuppressedTrailingLinesRetainEverySourceCharacter) {
-  ParsedText text(true, false, false, zeroIndent(), true);
+  ParsedText text(false, false, zeroIndent(), 0, true);
   text.addWord("한글문단", B, false, false, 65530);
   const size_t tokens = text.size();
   for (int i = 0; i < 8; ++i) {
@@ -111,7 +116,7 @@ TEST_F(KoreanLayoutTest, RepeatedSuppressedTrailingLinesRetainEverySourceCharact
 }
 
 TEST_F(KoreanLayoutTest, ThousandsOfChunkedKoreanTokensDoNotDisappearOrDuplicate) {
-  ParsedText text(true, false, false, zeroIndent(), true);
+  ParsedText text(false, false, zeroIndent(), 0, true);
   std::string expected;
   uint32_t offset = 90000;
   for (int chunk = 0; chunk < 180; ++chunk) {
@@ -130,8 +135,12 @@ TEST_F(KoreanLayoutTest, ThousandsOfChunkedKoreanTokensDoNotDisappearOrDuplicate
 }
 
 TEST_F(KoreanLayoutTest, GluedCjkHasNoInsertedSpacingButRealGapsReachTheRightEdge) {
-  ParsedText text(true, false, false, zeroIndent(), true);
-  for (int i = 0; i < 15; ++i) text.addWord("가나다", R, false, false, i * 4);
+  ParsedText text(false, false, zeroIndent(), 0, true);
+  for (int i = 0; i < 15; ++i) {
+    text.addWord("가", R, false, false, i * 4);
+    text.addWord("나", R, false, true, i * 4 + 1);
+    text.addWord("다", R, false, true, i * 4 + 2);
+  }
   layout(text, 227);
   ASSERT_GT(lines.size(), 1u);
   const auto& block = *lines[0].block;
@@ -145,11 +154,12 @@ TEST_F(KoreanLayoutTest, GluedCjkHasNoInsertedSpacingButRealGapsReachTheRightEdg
 }
 
 TEST_F(KoreanLayoutTest, TurningCharacterWrapOffRestoresUpstreamCjkGapExpansion) {
-  const std::string source = "가나다라마바사아자차카타파하";
-  const int natural = renderer.getTextAdvanceX(1, "가", R);
+  // 2.0 keeps Hangul words intact in word mode. Use Han for its stretchable CJK boundaries.
+  const std::string source = "一一一一一一一一一一一一一一";
+  const int natural = renderer.getTextAdvanceX(1, "一", R);
   for (const bool enabled : {true, false}) {
     lines.clear();
-    ParsedText text(true, false, false, zeroIndent(), enabled);
+    ParsedText text(false, false, zeroIndent(), 0, enabled);
     text.addWord(source, R);
     layout(text, natural * 3 + 11);
     ASSERT_GT(lines.size(), 1u);
@@ -167,7 +177,7 @@ TEST_F(KoreanLayoutTest, NonJustifiedAlignmentDoesNotUseTheKoreanLayoutMode) {
   std::vector<int16_t> reference;
   for (const bool enabled : {false, true}) {
     lines.clear();
-    ParsedText text(true, false, false, zeroIndent(CssTextAlign::Left), enabled);
+    ParsedText text(false, false, zeroIndent(CssTextAlign::Left), 0, enabled);
     text.addWord("가나다라마바사아자차카타파하", R);
     layout(text, 110);
     std::vector<int16_t> positions;
@@ -183,7 +193,7 @@ TEST_F(KoreanLayoutTest, NonJustifiedAlignmentDoesNotUseTheKoreanLayoutMode) {
 
 TEST_F(KoreanLayoutTest, SettingChangesJustifiedLatinCharacterFillingWithoutInsertedHyphens) {
   const std::string source = "ABCDEFGH";
-  ParsedText text(true, false, false, zeroIndent(), true);
+  ParsedText text(false, false, zeroIndent(), 0, true);
   text.addWord(source, R);
   layout(text, renderer.getTextAdvanceX(1, "ABC", R) + 1, false);
   ASSERT_FALSE(lines.empty());
@@ -193,19 +203,20 @@ TEST_F(KoreanLayoutTest, SettingChangesJustifiedLatinCharacterFillingWithoutInse
 }
 
 TEST_F(KoreanLayoutTest, ArenaFailureDoesNotEmitAnInvalidBlock) {
-  ParsedText text(true, false, false, zeroIndent(), true);
+  ParsedText text(false, false, zeroIndent(), 0, true);
   text.addWord("한글문단", R);
-  failNextArray = true;
+  failingArrays = 2;  // initial allocation and retry after cache eviction
   layout(text, 480);
   EXPECT_TRUE(lines.empty());
-  EXPECT_TRUE(text.isEmpty());  // Upstream drops a line when its arena cannot be allocated.
+  EXPECT_TRUE(text.isEmpty());
+  EXPECT_TRUE(text.hadDroppedWords());
   text.addWord("다음문단", R);
   layout(text, 480);
   EXPECT_EQ(contents(lines), "다음문단");
 }
 
 TEST_F(KoreanLayoutTest, LinksFocusStylesRubyAndTextBlockCacheSurviveLineExtraction) {
-  ParsedText text(true, false, true, zeroIndent(), true);
+  ParsedText text(false, true, zeroIndent(), 0, true);
   const uint8_t link = text.addLinkTarget("chapter.xhtml#note");
   text.addWord("한글", B, false, false, 100, link);
   text.setRubyGroupAt(0, text.size(), "한국어");
@@ -214,7 +225,7 @@ TEST_F(KoreanLayoutTest, LinksFocusStylesRubyAndTextBlockCacheSurviveLineExtract
   EXPECT_TRUE(lines.empty());
   layout(text, 480);
   ASSERT_EQ(lines.size(), 1u);
-  auto& block = *lines[0].block;
+  auto& block = *ownedLines[0];
   EXPECT_TRUE(block.hasRuby());
   EXPECT_FALSE(block.getRubyTexts()[0].empty());
   const auto spans = block.takeLinkSpans();
@@ -234,6 +245,9 @@ TEST_F(KoreanLayoutTest, LinksFocusStylesRubyAndTextBlockCacheSurviveLineExtract
     EXPECT_EQ(restored->wordXpos(i), block.wordXpos(i));
     EXPECT_EQ(restored->wordStyle(i), block.wordStyle(i));
     EXPECT_EQ(restored->focusBoundary(i), block.focusBoundary(i));
+    EXPECT_EQ(restored->wordSourceRange(i).start, block.wordSourceRange(i).start);
+    EXPECT_EQ(restored->wordSourceRange(i).end, block.wordSourceRange(i).end);
+    EXPECT_EQ(restored->wordStartsParagraph(i), block.wordStartsParagraph(i));
   }
 }
 
@@ -262,12 +276,23 @@ TEST_F(KoreanLayoutTest, RealXmlParserKeepsRubyAndGridTableText) {
   EXPECT_TRUE(std::any_of(lines.begin(), lines.end(), [](const Line& line) { return line.block->hasRuby(); }));
 }
 
+TEST(KoreanLayoutSignature, DistinguishesWrapModeAndIndentWidth) {
+  ReaderRenderSpec spec;
+  const auto original = readerRenderSpecSignature(spec);
+  spec.characterWrap = !spec.characterWrap;
+  EXPECT_NE(original, readerRenderSpecSignature(spec));
+  spec.characterWrap = !spec.characterWrap;
+  ++spec.paragraphIndentSpaces;
+  EXPECT_NE(original, readerRenderSpecSignature(spec));
+}
+
 TEST_F(KoreanLayoutTest, RealSectionCacheRebuildsOnSettingChangeAndKeepsVisiblePositionLookups) {
   std::string html = "<html><body><p style='text-indent:0'>";
   for (int i = 0; i < 100; ++i) html += "한글 문단과 Englishreading을 함께 읽습니다. ";
-  html += "</p><p id='end'>끝</p></body></html>";
+  html += "</p><ol><li id='end'>끝</li></ol></body></html>";
   storage_test::files["cache/html/0.html"] = std::vector<uint8_t>(html.begin(), html.end());
   ReaderRenderSpec spec;
+  spec.paragraphIndentSpaces = 0;
   spec.fontId = 1;
   spec.viewportWidth = 227;
   spec.viewportHeight = 160;
@@ -277,6 +302,7 @@ TEST_F(KoreanLayoutTest, RealSectionCacheRebuildsOnSettingChangeAndKeepsVisibleP
     Section built(epub, 0, renderer);
     ASSERT_TRUE(built.createSectionFile(spec));
     EXPECT_TRUE(built.isBuildComplete());
+    ASSERT_EQ(storage_test::files.at("cache/sections/0.bin").front(), 104);
     ASSERT_GT(built.pageCount, 5);
     auto page = built.loadPage(2);
     ASSERT_NE(page, nullptr);
@@ -290,6 +316,21 @@ TEST_F(KoreanLayoutTest, RealSectionCacheRebuildsOnSettingChangeAndKeepsVisibleP
     Section reloaded(epub, 0, renderer);
     ASSERT_TRUE(reloaded.loadSectionFile(spec));
     ASSERT_NE(reloaded.loadPage(2), nullptr);
+    const auto saved = storage_test::files.at("cache/sections/0.bin");
+    Section unopened(epub, 0, renderer);
+    ASSERT_TRUE(unopened.getPageForAnchor("end"));
+    ASSERT_TRUE(unopened.getPageForParagraphIndex(1));
+    ASSERT_TRUE(unopened.getParagraphIndexForPage(0));
+    ASSERT_TRUE(unopened.getPageForListItemIndex(1));
+    for (uint8_t old : {73, 103, 0xFE - (73 - 28), 0xFE - (103 - 28)}) {
+      storage_test::files["cache/sections/0.bin"].front() = old;
+      EXPECT_FALSE(unopened.getPageForAnchor("end"));
+      EXPECT_FALSE(unopened.getPageForParagraphIndex(1));
+      EXPECT_FALSE(unopened.getParagraphIndexForPage(0));
+      EXPECT_FALSE(unopened.getPageForListItemIndex(1));
+    }
+    EXPECT_FALSE(reloaded.loadSectionFile(spec));
+    storage_test::files["cache/sections/0.bin"] = saved;
   }
   {
     Section changed(epub, 0, renderer);
@@ -309,6 +350,7 @@ TEST_F(KoreanLayoutTest, RealPartialCacheAlsoRejectsAChangedCharacterWrapSetting
   storage_test::files["cache/html/0.html"] = std::vector<uint8_t>(html.begin(), html.end());
   const auto epub = std::make_shared<Epub>();
   ReaderRenderSpec spec;
+  spec.paragraphIndentSpaces = 0;
   spec.fontId = 1;
   spec.viewportWidth = 227;
   spec.viewportHeight = 160;
@@ -324,26 +366,26 @@ TEST_F(KoreanLayoutTest, RealPartialCacheAlsoRejectsAChangedCharacterWrapSetting
   EXPECT_TRUE(reopened.isPartial());
   ASSERT_NE(reopened.loadPage(0), nullptr);
   const auto saved = storage_test::files.at("cache/sections/0.bin");
+  ASSERT_EQ(saved.front(), 0xFE - (104 - 28));
+  storage_test::files["cache/sections/0.bin"].front() = 0xFE - (103 - 28);
+  EXPECT_FALSE(reopened.loadSectionFile(spec));
+  storage_test::files["cache/sections/0.bin"] = saved;
   spec.characterWrap = false;
   EXPECT_FALSE(reopened.loadSectionFile(spec));
   storage_test::files["cache/sections/0.bin"] = saved;
   spec.characterWrap = true;
-  spec.paragraphIndent = true;
+  ++spec.paragraphIndentSpaces;
   EXPECT_FALSE(reopened.loadSectionFile(spec));
 }
 
-TEST_F(KoreanLayoutTest, ParagraphIndentDefaultsOffAndIsIndependentOfParagraphSpacing) {
-  const int indentWidth = renderer.getTextAdvanceX(1, "\xE3\x80\x80", R);
-  ASSERT_GT(indentWidth, 0);
+TEST_F(KoreanLayoutTest, NumericIndentIsIndependentOfVerticalSpacingAndCharacterWrap) {
   for (bool spacing : {false, true}) {
-    for (bool indent : {false, true}) {
+    for (uint8_t spaces : {0, 2, 5}) {
       for (bool wrap : {false, true}) {
         lines.clear();
-        ParsedText text(spacing, false, false, BlockStyle{}, wrap, indent);
-        text.addWord("가나다라마바사아자차카타파하", R);
-        layout(text, 125);
+        ASSERT_TRUE(parse("<p>가나다라마바사아자차카타파하</p>", 125, 800, wrap, spaces, true, spacing));
         ASSERT_GT(lines.size(), 1u);
-        EXPECT_EQ(lines[0].block->wordXpos(0), indent ? indentWidth : 0);
+        EXPECT_EQ(lines[0].block->wordXpos(0), spaces * renderer.getSpaceWidth(1, R));
         for (size_t i = 1; i < lines.size(); ++i) EXPECT_EQ(lines[i].block->wordXpos(0), 0);
         EXPECT_EQ(contents(lines), "가나다라마바사아자차카타파하");
       }
@@ -351,27 +393,25 @@ TEST_F(KoreanLayoutTest, ParagraphIndentDefaultsOffAndIsIndependentOfParagraphSp
   }
 }
 
-TEST_F(KoreanLayoutTest, ExplicitCssZeroPositiveAndHangingIndentNeverDoubleWithUserIndent) {
-  for (bool spacing : {false, true}) {
-    for (bool indent : {false, true}) {
-      for (int css : {0, 17, -7}) {
-        lines.clear();
-        BlockStyle style = zeroIndent();
-        style.textIndent = css;
-        ParsedText text(spacing, false, false, style, true, indent);
-        text.addWord("가나다라마바사아자차카타파하", R);
-        layout(text, 125);
-        ASSERT_GT(lines.size(), 1u);
-        EXPECT_EQ(lines[0].block->wordXpos(0), css);
-        EXPECT_EQ(lines[1].block->wordXpos(0), 0);
-      }
+TEST_F(KoreanLayoutTest, JustifiedCharacterWrapUsesUpstreamZeroPositiveAndHangingIndentRules) {
+  for (uint8_t spaces : {0, 2, 5}) {
+    for (int css : {0, 17, -7}) {
+      lines.clear();
+      BlockStyle style = zeroIndent();
+      style.textIndent = css;
+      ParsedText text(false, false, style, spaces, true);
+      text.addWord("가나다라마바사아자차카타파하", R);
+      layout(text, 125);
+      ASSERT_GT(lines.size(), 1u);
+      EXPECT_EQ(lines[0].block->wordXpos(0), css < 0 ? css : spaces * renderer.getSpaceWidth(1, R));
+      EXPECT_EQ(lines[1].block->wordXpos(0), 0);
     }
   }
 }
 
 TEST_F(KoreanLayoutTest, SoftFlushDoesNotRepeatIndentOrChangeVisibleOffsets) {
-  ParsedText text(false, false, false, BlockStyle{}, true, true);
-  const int indentWidth = renderer.getTextAdvanceX(1, "\xE3\x80\x80", R);
+  ParsedText text(false, false, BlockStyle{}, 2, true);
+  const int indentWidth = renderer.getSpaceWidth(1, R) * 2;
   text.addWord("가나다", R, false, false, 1200);
   layout(text, 480, false);
   ASSERT_TRUE(lines.empty());
@@ -385,7 +425,8 @@ TEST_F(KoreanLayoutTest, SoftFlushDoesNotRepeatIndentOrChangeVisibleOffsets) {
   EXPECT_EQ(lines[0].offset, 1200u);
   for (size_t i = 1; i < lines.size(); ++i) EXPECT_EQ(lines[i].block->wordXpos(0), 0);
   lines.clear();
-  text.setBlockStyle(BlockStyle{});  // empty parser object reused for the next paragraph
+  text.resetFirstLineIndent();  // parser reuses the empty block for a fresh paragraph
+  text.setBlockStyle(BlockStyle{});
   text.addWord("새문단", R, false, false, 1500);
   layout(text, 480);
   EXPECT_EQ(lines[0].block->wordXpos(0), indentWidth);
@@ -393,25 +434,22 @@ TEST_F(KoreanLayoutTest, SoftFlushDoesNotRepeatIndentOrChangeVisibleOffsets) {
 }
 
 TEST_F(KoreanLayoutTest, HtmlBreakContinuesItsParagraphButANewParagraphGetsItsOwnIndent) {
-  ASSERT_TRUE(parse("<p style='text-indent:17px'>가나다<br/>라마바</p><p>사아자</p>", 480, 800, true, true));
+  ASSERT_TRUE(parse("<p style='text-indent:17px'>가나다<br/>라마바</p><p>사아자</p>", 480, 800));
   ASSERT_EQ(lines.size(), 3u);
-  EXPECT_EQ(lines[0].block->wordXpos(0), 17);
+  const int width = 2 * renderer.getSpaceWidth(1, R);
+  EXPECT_EQ(lines[0].block->wordXpos(0), width);
   EXPECT_EQ(lines[1].block->wordXpos(0), 0);
-  EXPECT_EQ(lines[2].block->wordXpos(0), renderer.getTextAdvanceX(1, "\xE3\x80\x80", R));
+  EXPECT_EQ(lines[2].block->wordXpos(0), width);
   EXPECT_EQ(contents(lines), "가나다라마바사아자");
 }
 
-TEST_F(KoreanLayoutTest, InlineCssIndentWorksWithoutAnExternalStylesheetAndRespectsStyleToggle) {
-  for (const int indent : {0, 17, -7}) {
-    for (const bool styles : {true, false}) {
-      lines.clear();
-      const std::string html = "<p style='text-indent:" + std::to_string(indent) +
-                               "px;display:none;font-weight:bold;text-align:right;margin-left:50px'>한글문단</p>";
-      ASSERT_TRUE(parse(html, 480, 800, true, true, styles));
-      ASSERT_EQ(lines.size(), 1u);
-      EXPECT_EQ(lines[0].block->wordXpos(0), styles ? indent : renderer.getTextAdvanceX(1, "\xE3\x80\x80", R));
-      EXPECT_EQ(lines[0].block->wordStyle(0), R);
-    }
+TEST_F(KoreanLayoutTest, InlineIndentWithoutCssParserUsesNumericWidth) {
+  // Upstream doesn't resolve inline CSS without a CSS parser.
+  for (const bool styles : {true, false}) {
+    lines.clear();
+    ASSERT_TRUE(parse("<p style='text-indent:-7px'>한글문단</p>", 480, 800, true, 2, styles));
+    ASSERT_EQ(lines.size(), 1u);
+    EXPECT_EQ(lines[0].block->wordXpos(0), 2 * renderer.getSpaceWidth(1, R));
   }
 }
 
@@ -422,6 +460,7 @@ TEST_F(KoreanLayoutTest, RealSectionInvalidatesIndentAndPreservesContentPosition
   storage_test::files["cache/html/0.html"] = std::vector<uint8_t>(html.begin(), html.end());
   const auto epub = std::make_shared<Epub>();
   ReaderRenderSpec spec;
+  spec.paragraphIndentSpaces = 0;
   spec.fontId = 1;
   spec.viewportWidth = 227;
   spec.viewportHeight = 170;
@@ -434,7 +473,7 @@ TEST_F(KoreanLayoutTest, RealSectionInvalidatesIndentAndPreservesContentPosition
     ASSERT_NE(first, nullptr);
     EXPECT_EQ(static_cast<PageLine&>(*first->elements[0]).getBlock()->wordXpos(0), 0);
   }
-  spec.paragraphIndent = true;
+  spec.paragraphIndentSpaces = 5;
   Section changed(epub, 0, renderer);
   EXPECT_FALSE(changed.loadSectionFile(spec));
   ASSERT_TRUE(changed.createSectionFile(spec));
@@ -445,8 +484,7 @@ TEST_F(KoreanLayoutTest, RealSectionInvalidatesIndentAndPreservesContentPosition
   if (*page + 1 < changed.pageCount) EXPECT_GT(changed.getVisibleTextOffsetForPage(*page + 1).value(), position);
   auto first = changed.loadPage(0);
   ASSERT_NE(first, nullptr);
-  EXPECT_EQ(static_cast<PageLine&>(*first->elements[0]).getBlock()->wordXpos(0),
-            renderer.getTextAdvanceX(1, "\xE3\x80\x80", R));
+  EXPECT_EQ(static_cast<PageLine&>(*first->elements[0]).getBlock()->wordXpos(0), 5 * renderer.getSpaceWidth(1, R));
 }
 
 TEST_F(KoreanLayoutTest, IdleChunksPrewarmBuiltPagesAndFinishWithoutMovingTheReader) {
@@ -455,7 +493,7 @@ TEST_F(KoreanLayoutTest, IdleChunksPrewarmBuiltPagesAndFinishWithoutMovingTheRea
   html += "</body></html>";
   storage_test::files["cache/html/0.html"] = std::vector<uint8_t>(html.begin(), html.end());
   FontDecompressor decompressor;
-  FontCacheManager manager(renderer.getFontMap(), renderer.getSdCardFonts());
+  FontCacheManager manager(renderer.getFontMap(), renderer.getSdCardFonts(), renderer.getTtfFonts());
   manager.setFontDecompressor(&decompressor);
   renderer.setFontCacheManager(&manager);
   struct ClearManager {
@@ -464,18 +502,19 @@ TEST_F(KoreanLayoutTest, IdleChunksPrewarmBuiltPagesAndFinishWithoutMovingTheRea
   } guard{renderer};
   const auto epub = std::make_shared<Epub>();
   ReaderRenderSpec spec;
+  spec.paragraphIndentSpaces = 0;
   spec.fontId = 1;
   spec.viewportWidth = 227;
   spec.viewportHeight = 160;
   Section section(epub, 0, renderer);
   ASSERT_TRUE(section.startBuild(spec));
   const size_t reads = storage_test::reads;
-  ASSERT_TRUE(section.buildSomeMore(2, 1));
+  ASSERT_TRUE(section.buildSomeMore(2, [] { return true; }));
   EXPECT_EQ(storage_test::reads, reads + 1);  // yields even through a long comment
   EXPECT_EQ(section.pageCount, 0);
   ASSERT_TRUE(section.isBuilding());
   for (int tick = 0; tick < 100 && section.pageCount < 2; ++tick) {
-    ASSERT_TRUE(section.buildSomeMore(2, 1));
+    ASSERT_TRUE(section.buildSomeMore(2, [] { return true; }));
   }
   ASSERT_GE(section.pageCount, 2);
   ASSERT_TRUE(section.isBuilding());
@@ -492,7 +531,7 @@ TEST_F(KoreanLayoutTest, IdleChunksPrewarmBuiltPagesAndFinishWithoutMovingTheRea
     ASSERT_TRUE(next->serialize(file));
   }
   for (int tick = 0; tick < 1000 && section.isBuilding(); ++tick) {
-    ASSERT_TRUE(section.buildSomeMore(2, 1));
+    ASSERT_TRUE(section.buildSomeMore(2, [] { return true; }));
   }
   EXPECT_TRUE(section.isBuildComplete());
   EXPECT_FALSE(section.isBuilding());

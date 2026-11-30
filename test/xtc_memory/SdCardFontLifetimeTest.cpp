@@ -105,7 +105,7 @@ TEST_F(SdCardFontLifetimeTest, AdvanceTableStillMeasuresLoadedLigaturesAndKernin
   ASSERT_EQ(font.buildAdvanceTable("fiﬁ", 1), 0);
   HalDisplay panel;
   GfxRenderer renderer(panel);
-  renderer.insertFont(100, EpdFontFamily(font.getEpdFont()));
+  renderer.insertFont(100, EpdFontFamily(12, font.getEpdFont()));
   renderer.registerSdCardFont(100, &font);
   const size_t reads = storage_test::reads;
   EXPECT_EQ(renderer.getTextAdvanceX(100, "fi", EpdFontFamily::REGULAR), 1);
@@ -117,8 +117,9 @@ TEST_F(SdCardFontLifetimeTest, AdvanceTableStillMeasuresLoadedLigaturesAndKernin
   data.ligaturePairCount = 0;
   data.kernMatrix = &kern;
   EpdFont kernFont(&data);
-  renderer.insertFont(100, EpdFontFamily(&kernFont));
-  EXPECT_EQ(renderer.getTextAdvanceX(100, "fi", EpdFontFamily::REGULAR), 1);
+  renderer.insertFont(101, EpdFontFamily(12, &kernFont));
+  renderer.registerSdCardFont(101, &font);
+  EXPECT_EQ(renderer.getTextAdvanceX(101, "fi", EpdFontFamily::REGULAR), 1);
   EXPECT_EQ(storage_test::reads, reads);
   renderer.removeFont(100);
 }
@@ -227,6 +228,12 @@ TEST_F(SdCardFontLifetimeTest, SaturatedAdvanceTablePrioritizesTheNextParagraph)
   ASSERT_TRUE(font.load("font.cpfont"));
   ASSERT_EQ(font.buildAdvanceTable(hangulRange(0, 768).c_str(), 1), 0);
   ASSERT_EQ(font.getAdvance(0xAC00, 0), 256);
+  // The second new record is short: the partially read replacement must not evict the old table.
+  storage_test::shortReadAt = 64 + 3 * sizeof(EpdUnicodeInterval) + 770 * sizeof(EpdGlyph);
+  font.buildAdvanceTable(hangulRange(768, 2).c_str(), 1);
+  EXPECT_EQ(font.getAdvance(0xAC00, 0), 256);
+  EXPECT_EQ(font.getAdvance(0xAC00 + 768, 0), 0);
+  storage_test::shortReadAt = std::numeric_limits<size_t>::max();
   for (int pass = 0; pass < 6; ++pass) {
     const uint32_t first = pass % 2 == 0 ? 768 : 0;
     const auto text = hangulRange(first, 256);
@@ -248,7 +255,7 @@ TEST_F(SdCardFontLifetimeTest, LayoutBeyondAdvanceCapacityNeverReadsBitmaps) {
   ASSERT_EQ(font.buildAdvanceTable(text.c_str(), 1), 0);
   HalDisplay panel;
   GfxRenderer renderer(panel);
-  renderer.insertFont(100, EpdFontFamily(font.getEpdFont()));
+  renderer.insertFont(100, EpdFontFamily(12, font.getEpdFont()));
   renderer.registerSdCardFont(100, &font);
   storage_test::reads = storage_test::largestRead = 0;
   EXPECT_EQ(renderer.getTextAdvanceX(100, text.c_str(), EpdFontFamily::REGULAR), 900 * 16);
@@ -263,7 +270,7 @@ TEST_F(SdCardFontLifetimeTest, ColdMeasurementAndStyleFallbackNeverLoadPixels) {
   ASSERT_TRUE(font.load("font.cpfont"));
   HalDisplay panel;
   GfxRenderer renderer(panel);
-  renderer.insertFont(100, EpdFontFamily(font.getEpdFont()));
+  renderer.insertFont(100, EpdFontFamily(12, font.getEpdFont()));
   renderer.registerSdCardFont(100, &font);
   storage_test::reads = storage_test::largestRead = 0;
   EXPECT_EQ(renderer.getTextAdvanceX(100, "가", EpdFontFamily::BOLD), 17);
@@ -284,12 +291,44 @@ TEST_F(SdCardFontLifetimeTest, LoadedShapingStillUsesMetadataOnlyOnAdvanceMiss) 
   ASSERT_EQ(font.buildAdvanceTable("f", 1), 0);
   HalDisplay panel;
   GfxRenderer renderer(panel);
-  renderer.insertFont(100, EpdFontFamily(font.getEpdFont()));
+  renderer.insertFont(100, EpdFontFamily(12, font.getEpdFont()));
   renderer.registerSdCardFont(100, &font);
   storage_test::reads = 0;
   EXPECT_EQ(renderer.getTextAdvanceX(100, "i", EpdFontFamily::REGULAR), 1);
   EXPECT_EQ(storage_test::reads, 1u);  // i is absent from both mini and advance caches
   renderer.removeFont(100);
+}
+
+TEST_F(SdCardFontLifetimeTest, MissingSymbolsUseTheSameMetricsBeforeAndAfterPrewarming) {
+  for (bool hasSources : {false, true}) {
+    auto bytes = makeFont().bytes;
+    if (hasSources) {
+      // Replace the first two fixture intervals with M and the left quotation mark.
+      for (const auto offset : {64, 68}) binary_fixture::put(bytes, offset, 'M', 4);
+      for (const auto offset : {76, 80}) binary_fixture::put(bytes, offset, 0x2018, 4);
+      binary_fixture::put(bytes, 112 + offsetof(EpdGlyph, advanceX), 5 * 16, 2);
+      binary_fixture::put(bytes, 112 + sizeof(EpdGlyph) + offsetof(EpdGlyph, advanceX), 3 * 16, 2);
+    }
+    storage_test::files["symbols"] = std::move(bytes);
+    SdCardFont font;
+    ASSERT_TRUE(font.load("symbols"));
+    const char* text = "█■ʻ";
+    const int expected = hasSources ? 5 + 5 + 3 : 8 + 8 + 1;
+    HalDisplay panel;
+    GfxRenderer renderer(panel);
+    renderer.insertFont(100, EpdFontFamily(12, font.getEpdFont()));
+    renderer.registerSdCardFont(100, &font);
+    ASSERT_EQ(font.buildAdvanceTable("�", 1), 0);
+    EXPECT_EQ(renderer.getTextAdvanceX(100, text, EpdFontFamily::REGULAR), expected);
+    ASSERT_EQ(font.buildAdvanceTable(text, 1), 0);
+    const size_t reads = storage_test::reads;
+    EXPECT_EQ(renderer.getTextAdvanceX(100, text, EpdFontFamily::REGULAR), expected);
+    EXPECT_EQ(storage_test::reads, reads);
+    EXPECT_EQ(renderer.getTextAdvanceX(100, text, EpdFontFamily::REGULAR, 0, BidiUtils::BidiBaseDir::AUTO,
+                                       GfxRenderer::TextMeasureMode::Rendered),
+              expected);
+    renderer.removeFont(100);
+  }
 }
 
 TEST_F(SdCardFontLifetimeTest, CachedZeroAdvanceDoesNotBecomeAnIoMiss) {
@@ -302,7 +341,7 @@ TEST_F(SdCardFontLifetimeTest, CachedZeroAdvanceDoesNotBecomeAnIoMiss) {
   ASSERT_EQ(font.buildAdvanceTable("f", 1), 0);
   HalDisplay panel;
   GfxRenderer renderer(panel);
-  renderer.insertFont(100, EpdFontFamily(font.getEpdFont()));
+  renderer.insertFont(100, EpdFontFamily(12, font.getEpdFont()));
   renderer.registerSdCardFont(100, &font);
   storage_test::reads = 0;
   EXPECT_EQ(renderer.getTextAdvanceX(100, "f", EpdFontFamily::REGULAR), 0);

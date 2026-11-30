@@ -28,7 +28,9 @@ TEST(I18nTest, UnknownCodesUseKorean) {
 }
 
 TEST(I18nTest, EveryGeneratedEnglishAndKoreanStringIsReadable) {
-  EXPECT_EQ(getLanguageCount(), 2);
+  ASSERT_EQ(std::size(SORTED_LANGUAGE_INDICES), 2u);
+  EXPECT_EQ(static_cast<Language>(SORTED_LANGUAGE_INDICES[0]), Language::EN);
+  EXPECT_EQ(static_cast<Language>(SORTED_LANGUAGE_INDICES[1]), Language::KO);
   for (const auto language : {Language::EN, Language::KO}) {
     I18N.setLanguage(language);
     for (unsigned key = 0; key < static_cast<unsigned>(StrId::_COUNT); ++key) {

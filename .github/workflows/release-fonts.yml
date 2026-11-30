@@ -87,7 +87,7 @@ jobs:
             --title "$TITLE" \
             --notes "Pre-built \`.cpfont\` font files for CrossPoint Reader.
 
-          Download individual files or use **Settings > System > Manage Fonts** on the device.
+          Download individual files or use **Settings > Reader > Manage Fonts** on the device.
 
           See [SD Card Fonts documentation](https://github.com/${{ github.repository }}/blob/master/docs/sd-card-fonts.md) for details."
 

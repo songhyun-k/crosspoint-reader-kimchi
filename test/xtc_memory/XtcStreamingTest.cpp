@@ -5,6 +5,8 @@
 #include <builtinFonts/kimchi_batang_14_regular.h>
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <cstddef>
 #include <limits>
 #include <new>
 #include <utility>
@@ -74,7 +76,8 @@ std::vector<uint8_t> makeXtc(const std::vector<std::pair<uint16_t, uint16_t>>& s
   for (size_t index = 0; index < sizes.size(); ++index) {
     const auto [width, height] = sizes[index];
     auto bitmap = depth == 1 ? monoBitmap(width, height)
-                             : std::vector<uint8_t>(((static_cast<size_t>(width) * height + 7) / 8) * 2, 0xA6);
+                             : std::vector<uint8_t>(size_t(width) * ((size_t(height) + 7) / 8) * 2, 0xA6);
+    if (depth == 2) std::fill(bitmap.begin() + bitmap.size() / 2, bitmap.end(), 0x5B);
     xtc::PageTableEntry entry{bytes.size(), static_cast<uint32_t>(sizeof(xtc::XtgPageHeader) + bitmap.size()), width,
                               height};
     std::memcpy(bytes.data() + TABLE_OFFSET + index * sizeof(entry), &entry, sizeof(entry));
@@ -245,23 +248,40 @@ TEST_F(XtcStreamingTest, InvalidDimensionsAndCompressedPagesAreRejected) {
   }
 }
 
-TEST_F(XtcStreamingTest, GrayscaleRetainsBothPlanesAndRejectsUnsafeColumnHeights) {
-  storage_test::files["good.xtch"] = makeXtc({{8, 16}}, 2);
-  storage_test::files["odd.xtch"] = makeXtc({{8, 15}}, 2);
+TEST_F(XtcStreamingTest, GrayscalePadsEachColumnAndValidatesTheDeclaredSize) {
+  auto image = makeXtc({{8, 15}}, 2);
+  storage_test::files["odd.xtch"] = image;
   xtc::XtcParser parser;
-  ASSERT_EQ(parser.open("good.xtch"), xtc::XtcError::OK);
-  uint8_t bytes[32]{};
-  EXPECT_EQ(parser.loadPage(0, bytes, sizeof(bytes)), sizeof(bytes));
-  for (const auto byte : bytes) EXPECT_EQ(byte, 0xA6);
   ASSERT_EQ(parser.open("odd.xtch"), xtc::XtcError::OK);
+  uint8_t bytes[32]{};
+  ASSERT_EQ(parser.loadPage(0, bytes, sizeof(bytes)), sizeof(bytes));
+  for (size_t i = 0; i < sizeof(bytes); ++i) EXPECT_EQ(bytes[i], i < 16 ? 0xA6 : 0x5B);
+  size_t total = 0;
+  EXPECT_EQ(parser.loadPageStreaming(
+                0,
+                [&](const uint8_t* data, size_t len, size_t offset) {
+                  EXPECT_EQ(std::memcmp(data, bytes + offset, len), 0);
+                  total += len;
+                },
+                7),
+            xtc::XtcError::OK);
+  EXPECT_EQ(total, sizeof(bytes));
+
+  const uint32_t truncated = 30;
+  std::memcpy(image.data() + FIRST_PAGE + offsetof(xtc::XtgPageHeader, dataSize), &truncated, sizeof(truncated));
+  storage_test::files["bad.xtch"] = image;
+  ASSERT_EQ(parser.open("bad.xtch"), xtc::XtcError::OK);
   EXPECT_EQ(parser.loadPage(0, bytes, sizeof(bytes)), 0u);
   EXPECT_EQ(parser.getLastError(), xtc::XtcError::CORRUPTED_HEADER);
+  EXPECT_EQ(parser.loadPageStreaming(
+                0, [](const uint8_t*, size_t, size_t) { ADD_FAILURE(); }, 7),
+            xtc::XtcError::CORRUPTED_HEADER);
 }
 
 TEST(XtcGrayscaleAllocationTest, ReleasesTheRealFontCacheOnlyOnFailureAndRetriesOnce) {
   HalDisplay display;
   GfxRenderer renderer(display);
-  FontCacheManager caches(renderer.getFontMap(), renderer.getSdCardFonts());
+  FontCacheManager caches(renderer.getFontMap(), renderer.getSdCardFonts(), renderer.getTtfFonts());
   FontDecompressor decompressor;
   ASSERT_TRUE(decompressor.init());
   caches.setFontDecompressor(&decompressor);

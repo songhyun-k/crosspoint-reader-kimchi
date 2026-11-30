@@ -9,7 +9,7 @@
 
 class I18n {
  public:
-  static constexpr Language DEFAULT_LANGUAGE = Language::KO;
+  static constexpr Language DEFAULT_LANGUAGE = DEFAULT_UI_LANGUAGE;
   static I18n& getInstance();
 
   // Disable copy

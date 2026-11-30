@@ -10,7 +10,7 @@ set(I18N_GENERATED_FILES
 add_custom_command(OUTPUT ${I18N_GENERATED_FILES}
   COMMAND ${Python3_EXECUTABLE} ${REPO_ROOT}/scripts/gen_i18n.py
     ${REPO_ROOT}/lib/I18n/translations ${I18N_GENERATED_DIR}
-    --src-dirs ${REPO_ROOT}/src ${REPO_ROOT}/lib --strip-unused
+    --src-dirs ${REPO_ROOT}/src ${REPO_ROOT}/lib --strip-unused --builtin-langs en,ko
   DEPENDS ${REPO_ROOT}/scripts/gen_i18n.py ${TRANSLATION_SOURCES}
   VERBATIM
 )

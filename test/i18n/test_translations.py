@@ -58,10 +58,20 @@ class KoreanTranslationsTest(unittest.TestCase):
 
     def test_generator_loads_english_and_korean_without_fallback(self):
         codes, names, tags, _, _, inherited = GEN.load_translations(str(TRANSLATIONS))
-        self.assertEqual(codes, ["EN", "KO"])
-        self.assertEqual(names, ["English", "한국어"])
-        self.assertEqual(tags, ["en", "ko"])
-        self.assertEqual(inherited, [set(), set()])
+        self.assertEqual(GEN.parse_builtin_langs("en,ko", codes), {"EN", "KO"})
+        for code, name, tag in [("EN", "English", "en"), ("KO", "한국어", "ko")]:
+            i = codes.index(code)
+            self.assertEqual((names[i], tags[i], inherited[i]), (name, tag, set()))
+        self.assertEqual(GEN.parse_builtin_langs("de,fr", codes), {"EN", "DE", "FR"})
+
+    def test_explicit_non_korean_build_uses_english_as_fallback(self):
+        with tempfile.TemporaryDirectory() as folder:
+            subprocess.run([sys.executable, str(ROOT / "scripts/gen_i18n.py"), str(TRANSLATIONS), folder,
+                            "--builtin-langs", "de,fr"], cwd=ROOT, check=True, stdout=subprocess.DEVNULL)
+            header = (Path(folder) / "I18nKeys.h").read_text()
+            self.assertIn("DEFAULT_UI_LANGUAGE = Language::EN", header)
+            self.assertIn("case Language::DE:", header)
+            self.assertNotIn("case Language::KO:", header)
 
 
 if __name__ == "__main__":

@@ -96,10 +96,10 @@ class SyntheticBoldTest : public testing::Test {
   void SetUp() override {
     storage_test::reset();
     renderer.begin();
-    renderer.insertFont(1, EpdFontFamily(&regular));
-    renderer.insertFont(2, EpdFontFamily(&regular, &bold));
-    renderer.insertFont(3, EpdFontFamily(&regular, nullptr, &regular));
-    renderer.insertFont(4, EpdFontFamily(&regular, &regular));
+    renderer.insertFont(1, EpdFontFamily(6, &regular));
+    renderer.insertFont(2, EpdFontFamily(6, &regular, &bold));
+    renderer.insertFont(3, EpdFontFamily(6, &regular, nullptr, &regular));
+    renderer.insertFont(4, EpdFontFamily(6, &regular, &regular));
   }
 };
 }  // namespace
@@ -137,6 +137,23 @@ TEST_F(SyntheticBoldTest, AdvancesAndBoundsFollowActualMonochromeRenderingInEver
     for (int x = 9; x < 27; ++x) {
       const bool ink = (x >= 10 && x < 14) || (x >= 15 && x < 19) || (x >= 20 && x < 24);
       EXPECT_EQ(!pixel(panel, orientation, x, 12), ink) << o << ":" << x;
+    }
+  }
+}
+
+TEST_F(SyntheticBoldTest, ScaledInitialAddsOneOutputPixelOnlyForMissingBold) {
+  renderer.setOrientation(GfxRenderer::LandscapeCounterClockwise);
+  for (const int id : {1, 2}) {
+    for (const auto style : {R, B}) {
+      const bool synthetic = id == 1 && style == B;
+      renderer.clearScreen();
+      int32_t advance = 0;
+      int top = 0;
+      ASSERT_TRUE(renderer.getCodepointMetrics(id, 'A', style, advance, top, 512));
+      EXPECT_EQ(fp4::toPixel(advance), 7 + synthetic);
+      EXPECT_EQ(renderer.drawScaledCodepoint(id, 'A', style, 10, 15, 512), fp4::toPixel(advance));
+      EXPECT_FALSE(pixel(panel, renderer.getOrientation(), 15, 12));
+      EXPECT_EQ(!pixel(panel, renderer.getOrientation(), 16, 12), synthetic);
     }
   }
 }
@@ -181,7 +198,7 @@ TEST_F(SyntheticBoldTest, SdAdvanceTableMeasurementDoesNotReloadBitmapsForSynthe
   SdCardFont sd;
   ASSERT_TRUE(sd.load("font"));
   renderer.registerSdCardFont(100, &sd);
-  renderer.insertFont(100, EpdFontFamily(sd.getEpdFont()));
+  renderer.insertFont(100, EpdFontFamily(6, sd.getEpdFont()));
   ASSERT_EQ(sd.buildAdvanceTable("AB", 2), 0);
   const size_t reads = storage_test::reads;
   EXPECT_EQ(renderer.getTextAdvanceX(100, "AB", B), 10);
@@ -192,7 +209,7 @@ TEST_F(SyntheticBoldTest, SdAdvanceTableMeasurementDoesNotReloadBitmapsForSynthe
 TEST_F(SyntheticBoldTest, GrayCoverageIsMergedBeforeSelectingTheTwoPlanes) {
   EpdFontData grayData = data(true);
   EpdFont font(&grayData);
-  renderer.insertFont(5, EpdFontFamily(&font));
+  renderer.insertFont(5, EpdFontFamily(6, &font));
   renderer.setOrientation(GfxRenderer::LandscapeCounterClockwise);
   // First source row [black, light, dark] becomes [black, black, dark, dark].
   for (auto mode : {GfxRenderer::BW, GfxRenderer::GRAYSCALE_LSB, GfxRenderer::GRAYSCALE_MSB}) {
@@ -209,7 +226,7 @@ TEST_F(SyntheticBoldTest, GrayCoverageIsMergedBeforeSelectingTheTwoPlanes) {
 TEST_F(SyntheticBoldTest, TwoBitRasterMatchesPixelPathWithRuntimeGeometryAndStripClipping) {
   EpdFontData grayData = data(true);
   EpdFont font(&grayData);
-  renderer.insertFont(5, EpdFontFamily(&font));
+  renderer.insertFont(5, EpdFontFamily(6, &font));
   constexpr uint8_t RAW[] = {3, 1, 2, 0, 1, 2};
   for (bool alternateGeometry : {false, true}) {
     panel.width = alternateGeometry ? 641 : HalDisplay::DISPLAY_WIDTH;
@@ -294,13 +311,45 @@ TEST_F(SyntheticBoldTest, HalfSizeBoldUsesOneOutputPixelAndMatchingAdvance) {
   }
 }
 
+TEST_F(SyntheticBoldTest, SmallCapsAndRotatedSuperscriptExpandAfterScaling) {
+  const auto caps = static_cast<Style>(B | EpdFontFamily::SMALL_CAPS);
+  renderer.setOrientation(GfxRenderer::LandscapeCounterClockwise);
+  renderer.clearScreen();
+  renderer.drawText(1, 10, 10, "ab", true, caps);
+  EXPECT_EQ(renderer.getTextAdvanceX(1, "ab", caps), 8);
+  for (int x = 9; x < 19; ++x) {
+    EXPECT_EQ(!pixel(panel, renderer.getOrientation(), x, 13), x >= 10 && x < 18);
+  }
+
+  renderer.clearScreen();
+  const auto half = static_cast<Style>(B | EpdFontFamily::SUP);
+  renderer.drawTextRotated90CW(1, 10, 40, "A█", true, half);
+  for (int y = 32; y <= 41; ++y) {
+    EXPECT_EQ(!pixel(panel, renderer.getOrientation(), 13, y), y >= 35 && y <= 40);
+  }
+}
+
+TEST_F(SyntheticBoldTest, LogicalClipCanLeaveJustTheBoldColumnOnAnAbsolutePlane) {
+  EpdFontData gray = data(true);
+  EpdFont font(&gray);
+  renderer.insertFont(5, EpdFontFamily(6, &font));
+  renderer.setOrientation(GfxRenderer::Portrait);
+  ASSERT_TRUE(renderer.displayGrayscaleBase(HalDisplay::GrayscaleMode::Absolute));
+  renderer.setRenderMode(GfxRenderer::GRAYSCALE_MSB);
+  renderer.clearScreen();
+  renderer.setClipRect(13, 12, 1, 1);
+  renderer.drawText(5, 10, 10, "A", true, B);
+  for (int y = 11; y <= 14; ++y)
+    for (int x = 9; x <= 14; ++x) EXPECT_EQ(!pixel(panel, renderer.getOrientation(), x, y), x == 13 && y == 12);
+}
+
 TEST_F(SyntheticBoldTest, SdPhysicalStyleAndCachedAdvancesMatchTheRasterForEveryMask) {
   for (uint8_t mask = 1; mask < 16; ++mask) {
     storage_test::files["font"] = cpfont(mask);
     SdCardFont sd;
     ASSERT_TRUE(sd.load("font"));
     const int id = 100 + mask;
-    EpdFontFamily family(sd.getEpdFont(0), sd.getEpdFont(1), sd.getEpdFont(2), sd.getEpdFont(3));
+    EpdFontFamily family(6, sd.getEpdFont(0), sd.getEpdFont(1), sd.getEpdFont(2), sd.getEpdFont(3));
     renderer.registerSdCardFont(id, &sd);
     renderer.insertFont(id, family);
     for (uint8_t style = 0; style < 4; ++style) {
@@ -318,9 +367,9 @@ TEST_F(SyntheticBoldTest, SdPhysicalStyleAndCachedAdvancesMatchTheRasterForEvery
 
 TEST_F(SyntheticBoldTest, RegularOnlyBuiltInKoreanUsesSameDecompressedBitmapForBold) {
   EpdFont body(&kimchi_batang_14_regular);
-  renderer.insertFont(6, EpdFontFamily(&body));
+  renderer.insertFont(6, EpdFontFamily(14, &body));
   FontDecompressor decompressor;
-  FontCacheManager cache(renderer.getFontMap(), renderer.getSdCardFonts());
+  FontCacheManager cache(renderer.getFontMap(), renderer.getSdCardFonts(), renderer.getTtfFonts());
   cache.setFontDecompressor(&decompressor);
   renderer.setFontCacheManager(&cache);
   EXPECT_EQ(renderer.getTextAdvanceX(6, "한글", B), renderer.getTextAdvanceX(6, "한글", R) + 2);
@@ -336,9 +385,9 @@ TEST_F(SyntheticBoldTest, RegularOnlyBuiltInKoreanUsesSameDecompressedBitmapForB
 
 TEST_F(SyntheticBoldTest, PrewarmScopeReusesKoreanBitmapsAcrossStylesAndScopes) {
   EpdFont body(&kimchi_batang_14_regular);
-  renderer.insertFont(6, EpdFontFamily(&body));
+  renderer.insertFont(6, EpdFontFamily(14, &body));
   FontDecompressor decompressor;
-  FontCacheManager cache(renderer.getFontMap(), renderer.getSdCardFonts());
+  FontCacheManager cache(renderer.getFontMap(), renderer.getSdCardFonts(), renderer.getTtfFonts());
   cache.setFontDecompressor(&decompressor);
   renderer.setFontCacheManager(&cache);
   {
@@ -377,9 +426,9 @@ TEST_F(SyntheticBoldTest, PrewarmScopeReusesKoreanBitmapsAcrossStylesAndScopes) 
 
 TEST_F(SyntheticBoldTest, RetainedBitmapsAreReleasedForFontRemovalAndFramebufferLoan) {
   EpdFont body(&kimchi_batang_14_regular);
-  renderer.insertFont(6, EpdFontFamily(&body));
+  renderer.insertFont(6, EpdFontFamily(14, &body));
   FontDecompressor decompressor;
-  FontCacheManager cache(renderer.getFontMap(), renderer.getSdCardFonts());
+  FontCacheManager cache(renderer.getFontMap(), renderer.getSdCardFonts(), renderer.getTtfFonts());
   cache.setFontDecompressor(&decompressor);
   renderer.setFontCacheManager(&cache);
   auto prewarm = [&] {
@@ -396,7 +445,7 @@ TEST_F(SyntheticBoldTest, RetainedBitmapsAreReleasedForFontRemovalAndFramebuffer
   prewarm();
   EXPECT_GT(decompressor.getStats().pageBufferBytes, 0u);
   renderer.removeFont(6);
-  renderer.insertFont(6, EpdFontFamily(&body));
+  renderer.insertFont(6, EpdFontFamily(14, &body));
   prewarm();
   EXPECT_GT(decompressor.getStats().pageBufferBytes, 0u);
   renderer.setFontCacheManager(nullptr);

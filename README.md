@@ -1,16 +1,16 @@
 # CrossPoint Reader Kimchi
 
-CrossPoint Reader **1.6.0**을 기반으로, 한국어 독서에 사용할 기능을 선택해 이식한 포크입니다.
+CrossPoint Reader **2.0.0**을 기반으로, 한국어 독서에 사용할 기능을 선택해 이식한 포크입니다.
 
 - 한국어·영어 UI, 기본 한국어와 QWERTY 입력.
 - 내장 Pretendard 기반 10pt UI(한글 2,350자)와 KoPub Batang 기반 14pt 본문(한글 11,172자·한자 4,620자). SD 폰트 설치 없이 한글을 읽을 수 있습니다.
-- 합성 굵은꼴, 한국어 글자 단위 양끝정렬(기본 켬), 독립적인 문단 첫 줄 들여쓰기(기본 끔).
+- 합성 굵은꼴, 한국어 글자 단위 양끝정렬(기본 켬), 공식 2.0 방식의 문단 들여쓰기(끔 또는 공백 1~5칸, 새 설정은 2칸).
 - XTC 1비트 스트리밍과 메모리 부족 시 폰트 캐시 해제·1회 재시도, X4 ADC 배터리 상단 보정.
-- 원본 `.cpfont` 다운로드·관리와 내장 Noto 폰트를 유지합니다. KO의 `.epdfont`는 지원하지 않습니다.
+- 원본 `.cpfont` 다운로드·관리와 내장 Noto Sans를 유지합니다. 2.0.0에서 Noto Serif는 SD 글꼴로 제공됩니다. KO의 `.epdfont`는 지원하지 않습니다.
 
 ## Kimchi 설치·업데이트
 
-[펌웨어 릴리스](https://github.com/songhyun-k/crosspoint-reader-kimchi/releases/latest)에서 기기에 맞는 앱 이미지를 받아 SD 카드 업데이트로 설치하세요. 기존 파티션 테이블을 유지하며, 다른 보드의 이미지를 설치하면 안 됩니다. 업데이트 전 SD 카드의 책과 설정을 백업하세요.
+[펌웨어 릴리스](https://github.com/songhyun-k/crosspoint-reader-kimchi/releases/latest)에서 해당 버전이 기기용으로 배포됐는지 먼저 확인하세요. SD 업데이트를 지원하는 기기는 아래 이름의 앱 이미지를 사용합니다. 기존 파티션 테이블을 유지하며, 다른 보드의 이미지를 설치하면 안 됩니다. 업데이트 전 SD 카드의 책과 설정을 백업하세요.
 
 | 기기 | 앱 이미지 |
 |---|---|
@@ -18,6 +18,10 @@ CrossPoint Reader **1.6.0**을 기반으로, 한국어 독서에 사용할 기�
 | reTerminal Sticky | `firmware-sticky.bin` |
 | Xteink X4Pro | `firmware-x4pro.bin` |
 | M5PaperMono | `firmware-papermono.bin` |
+| Xteink X4 Classic | `firmware-x4c.bin` |
+| Metalio E-Ink 4 | `firmware-metalio_eink4.bin` |
+| EEGOREAD A4 | `firmware-eego_a4.bin` |
+| BOOX Picco (SD/OTA 자가 업데이트 미지원) | `firmware-picco.bin` |
 
 Kimchi 설치 후 OTA는 이 저장소의 최신 펌웨어를 조회합니다. 추가 SD 폰트는 기기의 폰트 관리 메뉴에서 내려받을 수 있으며, KoPubBatang 12·14·16·18pt를 제공합니다. 폰트 릴리스는 펌웨어의 `latest`와 별도로 관리합니다.
 
@@ -34,8 +38,9 @@ Kimchi 설치 후 OTA는 이 저장소의 최신 펌웨어를 조회합니다. �
 CrossPoint is open-source e-reader firmware - community-built, fully hackable, free forever. It's maintained by a growing community of developers and readers who believe your device should do what you want - not what a manufacturer decided for you.
 
 ### Now running on:
+
 - **ESP32C3-based** Xteink X4 and X3.
-- **ESP32S3-based** Xteink X4Pro, Seeed reTerminal Sticky, M5PaperMono
+- **ESP32S3-based** Xteink X4Pro and X4Classic, Seeed reTerminal Sticky, M5PaperMono, Metalio E-Ink 4, EEGOREAD A4 and Boox Picco.
 
 Check [our Devices page](https://crosspointreader.com/devices) for the full list.
 
@@ -51,15 +56,19 @@ Check [our Devices page](https://crosspointreader.com/devices) for the full list
 
 - **Touch reading**: follow EPUB links and look up words in the dictionary on touch-enabled devices.
 
+- **Highlights and clippings**: highlight text in EPUBs and save excerpts as clippings. Use the reader menu on button devices, or hold a word and drag the selection handles on touch devices. Look up selected words or phrases in the dictionary. Enable Sync Clippings to sync saved excerpts through a compatible CrossPoint Sync server. See [Clippings and Highlights](USER_GUIDE.md#53-clippings-and-highlights).
+
 - **Screenshots.**
 
 - **Custom fonts**: install your favorite fonts on the SD card.
 
 - **Tilt page turn (X3 and Sticky)**.
 
+- **Bluetooth page turners**: pair a remote under Settings → Connectivity → Bluetooth Page Turner. Map short and long presses to page turns, chapter navigation, the reader menu, or clipping selection.
+
 - **USB Drive mode (X4Pro)**: access the SD card as USB mass storage.
 
-- **Library workflow**: folder browser, hidden-file toggle, long-press delete, recent books, SD-cache management.
+- **Library workflow**: indexed title/author search, recently-added and alphabetical views, multilingual grouping, folder browser, recent books, and SD-cache management.
 
 - **Wireless workflows**:
   
@@ -77,13 +86,11 @@ Check [our Devices page](https://crosspointreader.com/devices) for the full list
 
 - **Localization**: 34 UI languages and counting, including CJK font fallback and RTL support.
 
+- **SD card plugins**: install plugins for book catalogs, downloads, and tools in the device's web interface. Enable Plugins under Settings → Connectivity to show them on Home. On-device plugins use existing firmware screens and operations. JavaScript runs in a browser on your phone or computer, and its page must stay open while it works. Plugins follow [CrossPoint's reading-focused scope](SCOPE.md#out-of-scope). See the [plugin guide](docs/sd-plugins.md).
+
 ### Coming soon:
 
 - More themes.
-
-- Web plugins.
-
-- Bluetooth pageturner.
 
 - Much more! stay tuned.
 
@@ -162,7 +169,11 @@ See [Development quick start](#development-quick-start) below.
 
 ## Custom SD-card fonts
 
-Convert your own TTF/OTF files into `.cpfont` files that load from the SD card. No firmware reflash is needed.
+On devices with external RAM enabled in CrossPoint, copy `.ttf`, `.otf`, or `.ttc` files to the SD card and select them as reader fonts. Put one file in `/fonts/` or `/.fonts/`, or put one family's files in a subfolder. See the [SD card font guide](./docs/sd-card-fonts.md) for the folder layout and styles.
+
+On other devices, convert the font to `.cpfont` first. `.cpfont` files also work on devices with external RAM enabled and have better performance. No firmware reflash is needed to add fonts.
+
+To make `.cpfont` files:
 
 1. Go to https://crosspointreader.com/fonts and open the "SD-card font builder" form.
 2. Upload up to four styles (regular, bold, italic, bold-italic), set the family name, point sizes, and Unicode range.
@@ -315,7 +326,7 @@ One of the best things about open source is that anyone can take the code in a d
 
 **Note:** Many of these features will make their way into CrossPoint over time. Each project chooses its own priorities and tradeoffs.
 
-Want to build your own device? Be sure to check out the [de-link](https://github.com/iandchasse/de-link) project or [OnePage Reader](https://github.com/MoveCall/onepage-reader).
+Want to build your own device? Be sure to check out the [Silkscreen](https://silkscreenreader.com) project or [OnePage Reader](https://github.com/MoveCall/onepage-reader).
 
 ---
 

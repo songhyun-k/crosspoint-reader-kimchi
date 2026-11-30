@@ -4,7 +4,7 @@ The default UI roles share a 10pt **Kimchi UI** bitmap derived from the pinned
 Pretendard Regular input (KS X 1001: 2,350 Hangul syllables). The default reader
 is the 14pt **KoPubBatang** bitmap derived from KoPub Batang Light, preserving
 11,172 Hangul syllables, 4,620 Hanja and the agreed Jamo/punctuation coverage.
-Upstream Noto reader families and their sizes remain available. Rare syllables
+Upstream Noto Sans sizes remain built in; Noto Serif is an optional SD family in 2.0.0. Rare syllables
 outside the UI subset are not guaranteed in filenames or titles without an
 appropriate SD fallback. Physical display/layout quality needs device testing.
 
