@@ -3,13 +3,14 @@
 
 class EpdFont {
   void getTextBounds(const char* string, int startX, int startY, int* minX, int* minY, int* maxX, int* maxY,
-                     bool syntheticBold, bool halfSize) const;
+                     const EpdFont* fallback, bool syntheticBold, bool halfSize, bool fallbackBold) const;
 
  public:
   const EpdFontData* data;
   explicit EpdFont(const EpdFontData* data) : data(data) {}
   ~EpdFont() = default;
-  void getTextDimensions(const char* string, int* w, int* h, bool syntheticBold = false, bool halfSize = false) const;
+  void getTextDimensions(const char* string, int* w, int* h, const EpdFont* fallback = nullptr,
+                         bool syntheticBold = false, bool halfSize = false, bool fallbackBold = false) const;
 
   // Emboldening is one output pixel, including at SUP/SUB scale. Zero-advance
   // marks stay overlays; all advancing glyphs use the same spacing contract.
@@ -20,6 +21,9 @@ class EpdFont {
 
   static uint16_t solidAdvance(int ascender, uint16_t emAdvance);
   const EpdGlyph* getGlyph(uint32_t cp) const;
+
+  // With an explicit fallback, omit characters that neither font covers.
+  const EpdFont* fontForCodepoint(uint32_t cp, const EpdFont* fallback) const;
 
   /// Like getGlyph(), but supplies metrics for missing solid block symbols.
   /// If the returned pointer is &solidFallback, draw a filled rectangle;

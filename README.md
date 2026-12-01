@@ -1,6 +1,6 @@
 # CrossPoint Reader Kimchi
 
-CrossPoint Reader **2.0.0**을 기반으로, 한국어 독서에 사용할 기능을 선택해 이식한 포크입니다.
+이 브랜치는 Kimchi `2.0.0-kimchi.0`에 공식 [2.1.0rc](https://github.com/crosspoint-reader/crosspoint-reader/releases/tag/2.1.0rc)를 병합한 개발용입니다. Kimchi 2.1 정식 릴리스나 OTA 배포가 아닙니다. 기기 평가에는 `CROSSPOINT_RC_HASH`를 지정한 RC 빌드 프로필(예: `gh_release_rc`, `onepage-gh_release_rc`)을 사용하세요. `gh_release`는 같은 버전의 정식 OTA를 다시 제안하지 않으므로 이 브랜치에서는 크기·컴파일 검증에만 사용합니다.
 
 - 한국어·영어 UI, 기본 한국어와 QWERTY 입력.
 - 내장 Pretendard 기반 10pt UI(한글 2,350자)와 KoPub Batang 기반 14pt 본문(한글 11,172자·한자 4,620자). SD 폰트 설치 없이 한글을 읽을 수 있습니다.
@@ -10,7 +10,7 @@ CrossPoint Reader **2.0.0**을 기반으로, 한국어 독서에 사용할 기�
 
 ## Kimchi 설치·업데이트
 
-[펌웨어 릴리스](https://github.com/songhyun-k/crosspoint-reader-kimchi/releases/latest)에서 해당 버전이 기기용으로 배포됐는지 먼저 확인하세요. SD 업데이트를 지원하는 기기는 아래 이름의 앱 이미지를 사용합니다. 기존 파티션 테이블을 유지하며, 다른 보드의 이미지를 설치하면 안 됩니다. 업데이트 전 SD 카드의 책과 설정을 백업하세요.
+[펌웨어 릴리스](https://github.com/songhyun-k/crosspoint-reader-kimchi/releases/latest)에서 해당 버전이 기기용으로 배포됐는지 먼저 확인하세요. SD 업데이트를 지원하는 기기는 아래 이름의 앱 이미지를 사용합니다. 기존 파티션 테이블을 유지하며, 다른 보드의 이미지를 설치하면 안 됩니다. 업데이트 전 SD 카드의 책과 설정을 백업하세요. 내부 플래시는 SD 백업에 포함되지 않습니다. X3/X4에서 인도계 글꼴을 사용하면 공식 2.1과 마찬가지로 첫 SPIFFS 파티션을 글꼴 캐시로 씁니다. 이전 펌웨어가 그곳에 저장한 데이터는 덮어쓸 수 있습니다.
 
 | 기기 | 앱 이미지 |
 |---|---|
@@ -22,6 +22,7 @@ CrossPoint Reader **2.0.0**을 기반으로, 한국어 독서에 사용할 기�
 | Metalio E-Ink 4 | `firmware-metalio_eink4.bin` |
 | EEGOREAD A4 | `firmware-eego_a4.bin` |
 | BOOX Picco (SD/OTA 자가 업데이트 미지원) | `firmware-picco.bin` |
+| OnePage (ESP32-C61, 2.1 개발 빌드) | `firmware-onepage.bin` |
 
 Kimchi 설치 후 OTA는 이 저장소의 최신 펌웨어를 조회합니다. 추가 SD 폰트는 기기의 폰트 관리 메뉴에서 내려받을 수 있으며, KoPubBatang 12·14·16·18pt를 제공합니다. 폰트 릴리스는 펌웨어의 `latest`와 별도로 관리합니다.
 
@@ -79,7 +80,7 @@ Check [our Devices page](https://crosspointreader.com/devices) for the full list
   - WebDAV handler
   - AP mode (hotspot) and STA mode (join existing Wi-Fi), both with QR helpers
   - Calibre wireless connect flow
-  - OPDS browser with saved servers (up to 8), search, pagination, and direct download
+  - OPDS browser with saved servers (up to 8), search, pagination, and direct download; hold Back for one second and release in a catalog to return to the main menu
   - OTA update checks and installs from GitHub releases
 
 - **Customization**: night mode, multiple themes (Classic, Lyra, Lyra Extended, RoundedRaff), sleep screen modes including transparent overlays, front/side button remapping, status bar controls, power-button behavior, refresh cadence, and more.

@@ -12,6 +12,7 @@
     {"name": "firmware-metalio_eink4.bin", "size": 256, "browser_download_url": "https://github.com/songhyun-k/crosspoint-reader-kimchi/releases/download/@KIMCHI_TEST_LATEST_VERSION@/firmware-metalio_eink4.bin"},
     {"name": "firmware-eego_a4.bin", "size": 256, "browser_download_url": "https://github.com/songhyun-k/crosspoint-reader-kimchi/releases/download/@KIMCHI_TEST_LATEST_VERSION@/firmware-eego_a4.bin"},
     {"name": "firmware-picco.bin", "size": 256, "browser_download_url": "https://github.com/songhyun-k/crosspoint-reader-kimchi/releases/download/@KIMCHI_TEST_LATEST_VERSION@/firmware-picco.bin"},
+    {"name": "firmware-onepage.bin", "size": 256, "browser_download_url": "https://github.com/songhyun-k/crosspoint-reader-kimchi/releases/download/@KIMCHI_TEST_LATEST_VERSION@/firmware-onepage.bin"},
     {"name": "firmware-x4pro.bin", "size": 256, "browser_download_url": "https://github.com/songhyun-k/crosspoint-reader-kimchi/releases/download/@KIMCHI_TEST_LATEST_VERSION@/firmware-x4pro.bin"}
   ]
 }

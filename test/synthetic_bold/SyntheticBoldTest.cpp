@@ -2,7 +2,10 @@
 #include <FontCacheManager.h>
 #include <FontDecompressor.h>
 #include <GfxRenderer.h>
+#include <GlyphBitmap.h>
 #include <SdCardFont.h>
+#include <ShapingTokens.h>
+#include <Utf8.h>
 #include <builtinFonts/kimchi_batang_14_regular.h>
 #include <gtest/gtest.h>
 
@@ -221,6 +224,80 @@ TEST_F(SyntheticBoldTest, GrayCoverageIsMergedBeforeSelectingTheTwoPlanes) {
       EXPECT_EQ(bit, mode == GfxRenderer::BW ? false : x >= 2) << mode << ":" << x;
     }
   }
+}
+
+TEST_F(SyntheticBoldTest, PairedGrayPlanesMergeClippedBoldCoverageBeforeEncoding) {
+  // Source [light, dark, black] widens to [light, dark, black, black].
+  const uint8_t bitmap[] = {0x6C};
+  for (bool absolute : {false, true}) {
+    uint8_t lsb = absolute ? 0xFF : 0, msb = lsb;
+    const glyphBitmap::Target target{&lsb, 8, 1, 0, 1, {0, 0, 1, 0, 0, 1}};
+    glyphBitmap::drawGrayPair(bitmap, 3, 1, true, absolute, true, target, &msb, {0, 0, 4, 1}, true);
+    EXPECT_EQ(lsb, absolute ? 0x0F : 0x40);
+    EXPECT_EQ(msb, absolute ? 0x0F : 0xC0);
+    // Only the synthetic column survives. It must sample its clipped neighbour, not the padding bits.
+    lsb = msb = 0xFF;
+    glyphBitmap::drawGrayPair(bitmap, 3, 1, true, true, true, target, &msb, {3, 0, 4, 1}, true);
+    EXPECT_EQ(lsb, 0xEF);
+    EXPECT_EQ(msb, 0xEF);
+  }
+}
+
+TEST_F(SyntheticBoldTest, LaidOutGlyphsKeepTheirShapedAdvanceOffsetAndZeroAdvance) {
+  const auto token = shaping::glyphToken(1);
+  const EpdUnicodeInterval tokens[] = {{token, token, 1}};
+  auto d = data();
+  d.intervals = tokens;
+  d.intervalCount = 1;
+  EpdFont face(&d);
+  renderer.insertFont(5, EpdFontFamily(6, &face));
+  char display[32]{};
+  char* out = display;
+  for (auto cp : {shaping::advanceToken(6 * 16), token, shaping::advanceToken(0), shaping::offsetToken(2, 1), token}) {
+    out = utf8AppendCodepoint(out, cp);
+  }
+  const GfxRenderer::LaidOutText word{"word", display};
+  EXPECT_EQ(renderer.getTextAdvanceX(5, word, B, 3), 7);  // no tracking between shaped glyphs
+  renderer.setOrientation(GfxRenderer::LandscapeCounterClockwise);
+  renderer.clearScreen();
+  renderer.drawText(5, 10, 10, word, true, B, BidiUtils::BidiBaseDir::AUTO, 3);
+  for (int x = 9; x < 24; ++x) {
+    EXPECT_EQ(!pixel(panel, renderer.getOrientation(), x, 13), (x >= 10 && x < 14) || (x >= 19 && x < 23));
+  }
+}
+
+TEST_F(SyntheticBoldTest, SdGlyphFallbackUsesItsOwnRealBoldFaceForMetricsAndInk) {
+  storage_test::files["font"] = cpfont(1);
+  SdCardFont sd;
+  ASSERT_TRUE(sd.load("font"));
+  const EpdUnicodeInterval intervals[] = {{'D', 'D', 1}};
+  auto d = data();
+  d.intervals = intervals;
+  d.intervalCount = 1;
+  EpdFont boldFallback(&d);
+  EpdFontFamily fallback(6, &regular, &boldFallback);
+  EpdFontFamily primary(6, sd.getEpdFont());
+  primary.setGlyphFallback(&fallback);
+  renderer.registerSdCardFont(100, &sd);
+  renderer.insertFont(100, primary);
+  ASSERT_EQ(sd.buildAdvanceTable("A", 1), 0);
+  const auto reads = storage_test::reads;
+  EXPECT_EQ(renderer.getTextAdvanceX(100, "AD?A", B), 14);
+  EXPECT_EQ(storage_test::reads, reads);
+  EXPECT_EQ(renderer.getTextWidth(100, "AD?A", B), 13);
+  renderer.setOrientation(GfxRenderer::LandscapeCounterClockwise);
+  renderer.clearScreen();
+  renderer.drawText(100, 10, 10, "AD?A", true, B);
+  for (int x = 9; x < 25; ++x) {
+    EXPECT_EQ(!pixel(panel, renderer.getOrientation(), x, 12),
+              (x >= 10 && x < 14) || (x >= 15 && x < 18) || (x >= 19 && x < 23));
+  }
+  int32_t advance;
+  int top;
+  ASSERT_TRUE(renderer.getCodepointMetrics(100, 'D', B, advance, top));
+  EXPECT_EQ(fp4::toPixel(advance), 4);
+  EXPECT_EQ(renderer.drawScaledCodepoint(100, 'D', B, 0, 10, 256), 4);
+  renderer.removeFont(100);
 }
 
 TEST_F(SyntheticBoldTest, TwoBitRasterMatchesPixelPathWithRuntimeGeometryAndStripClipping) {

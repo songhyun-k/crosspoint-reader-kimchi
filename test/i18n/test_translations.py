@@ -34,7 +34,7 @@ class KoreanTranslationsTest(unittest.TestCase):
         cls.ko = GEN.parse_yaml_file(str(TRANSLATIONS / "korean.yaml"))
 
     def test_current_keys_are_complete_without_stale_ko_keys(self):
-        keys = lambda data: {k for k in data if k.startswith("STR_")}
+        keys = lambda data: [k for k in data if k.startswith("STR_")]
         self.assertEqual(keys(self.en), keys(self.ko))
         for key in keys(self.ko):
             self.assertTrue(self.ko[key].strip(), key)
@@ -47,7 +47,9 @@ class KoreanTranslationsTest(unittest.TestCase):
                 continue
             with self.subTest(key=key):
                 self.assertEqual(PRINTF.findall(value), PRINTF.findall(self.ko[key]))
-                self.assertEqual(value.endswith(" "), self.ko[key].endswith(" "))
+                target = self.ko[key]
+                self.assertEqual(len(value) - len(value.lstrip()), len(target) - len(target.lstrip()))
+                self.assertEqual(len(value) - len(value.rstrip()), len(target) - len(target.rstrip()))
 
     def test_ui_hangul_is_within_the_agreed_2350_syllables(self):
         ks2350 = {bytes((high, low)).decode("euc_kr") for high in range(0xB0, 0xC9) for low in range(0xA1, 0xFF)}

@@ -2,6 +2,7 @@
 
 #include "HyphenationConfig.h"
 
+// Pattern licenses and copyright notices: licenses/hyphenation.txt.
 #if CP_HYPHENATION_LANGS
 
 #include <algorithm>
@@ -60,16 +61,8 @@ const LanguageHyphenator* getLanguageHyphenatorForPrimaryTag(const std::string& 
                                [&primaryTag](const LanguageEntry& entry) { return primaryTag == entry.primaryTag; });
   return (it != allEntries.end()) ? it->hyphenator : nullptr;
 }
-
-LanguageEntryView getLanguageEntries() {
-  const auto& allEntries = entries();
-  return LanguageEntryView{allEntries.data(), allEntries.size()};
-}
-
 #else
 
 const LanguageHyphenator* getLanguageHyphenatorForPrimaryTag(const std::string&) { return nullptr; }
-
-LanguageEntryView getLanguageEntries() { return LanguageEntryView{nullptr, 0}; }
 
 #endif

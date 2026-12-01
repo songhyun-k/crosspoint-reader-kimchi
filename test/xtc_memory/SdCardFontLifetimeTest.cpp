@@ -1,6 +1,7 @@
 #include <GfxRenderer.h>
 #include <HalStorage.h>
 #include <SdCardFont.h>
+#include <ShapingTokens.h>
 #include <Utf8.h>
 #include <gtest/gtest.h>
 
@@ -245,6 +246,25 @@ TEST_F(SdCardFontLifetimeTest, SaturatedAdvanceTablePrioritizesTheNextParagraph)
     ASSERT_EQ(font.buildAdvanceTable(text.c_str(), 1), 0);
     EXPECT_EQ(storage_test::reads, reads);  // repeated paragraph stays warm
   }
+}
+
+TEST_F(SdCardFontLifetimeTest, ShapedAdvancesNeitherReadGlyphsNorFillParagraphCacheSlots) {
+  storage_test::files["font.cpfont"] = makeFont().bytes;
+  SdCardFont font;
+  ASSERT_TRUE(font.load("font.cpfont"));
+  char tokens[16]{};
+  auto* next = utf8AppendCodepoint(tokens, shaping::offsetToken(1, -1));
+  next = utf8AppendCodepoint(next, shaping::advanceToken(7 * 16));
+  utf8AppendCodepoint(next, shaping::glyphToken(7));
+  const size_t reads = storage_test::reads;
+  EXPECT_EQ(font.buildAdvanceTable(tokens, 1), 0);
+  EXPECT_FALSE(font.hasAdvanceTable());
+  HalDisplay panel;
+  GfxRenderer renderer(panel);
+  renderer.insertFont(100, EpdFontFamily(12, font.getEpdFont()));
+  renderer.registerSdCardFont(100, &font);
+  EXPECT_EQ(renderer.getTextAdvanceX(100, GfxRenderer::LaidOutText{"f", tokens}, EpdFontFamily::BOLD), 8);
+  EXPECT_EQ(storage_test::reads, reads);
 }
 
 TEST_F(SdCardFontLifetimeTest, LayoutBeyondAdvanceCapacityNeverReadsBitmaps) {

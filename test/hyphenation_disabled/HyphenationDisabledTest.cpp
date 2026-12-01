@@ -4,13 +4,7 @@
 #include "lib/Epub/Epub/hyphenation/LanguageRegistry.h"
 
 TEST(HyphenationDisabledTest, RegistryContainsNoLanguages) {
-  const auto entries = getLanguageEntries();
-  EXPECT_EQ(entries.size, 0u);
-  EXPECT_EQ(entries.begin(), entries.end());
-  for (const auto& entry : entries) {
-    ADD_FAILURE() << "Unexpected pattern: " << entry.primaryTag;
-  }
-  for (const char* tag : {"en", "fr", "de", "ru", "es", "it", "pl", "sv", "uk", "fi", "ko"}) {
+  for (const char* tag : {"en", "fr", "de", "ru", "es", "it", "pl", "sv", "uk", "fi", "pt", "ko"}) {
     EXPECT_EQ(getLanguageHyphenatorForPrimaryTag(tag), nullptr) << tag;
   }
 }

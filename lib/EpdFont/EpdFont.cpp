@@ -4,8 +4,11 @@
 
 #include <algorithm>
 
+#include "ShapingTokens.h"
+
 void EpdFont::getTextBounds(const char* string, const int startX, const int startY, int* minX, int* minY, int* maxX,
-                            int* maxY, const bool syntheticBold, const bool halfSize) const {
+                            int* maxY, const EpdFont* fallback, const bool syntheticBold, const bool halfSize,
+                            const bool fallbackBold) const {
   *minX = startX;
   *minY = startY;
   *maxX = startX;
@@ -22,26 +25,35 @@ void EpdFont::getTextBounds(const char* string, const int startX, const int star
   int32_t prevAdvanceFP = 0;  // 12.4 fixed-point: prev glyph's advance + next kern for snap
   uint32_t cp;
   uint32_t prevCp = 0;
+  shaping::PendingGlyph shaped;
   while ((cp = utf8NextCodepoint(reinterpret_cast<const uint8_t**>(&string)))) {
-    const bool isCombining = utf8IsCombiningMark(cp);
+    if (shaped.consume(cp)) continue;
+    const bool isShaped = shaping::isGlyphToken(cp);
+    const bool isCombining = !isShaped && utf8IsCombiningMark(cp);
 
-    if (!isCombining) {
+    if (!isCombining && !isShaped && (!fallback || hasCodepoint(cp))) {
       cp = applyLigatures(cp, string);
     }
 
     EpdGlyph solidFallback;
-    const EpdGlyph* glyph = getGlyphMetrics(cp, solidFallback);
+    const EpdFont* face = fontForCodepoint(cp, fallback);
+    if (!face && !isShaped) continue;
+    const bool bold = !face || face == this ? syntheticBold : fallbackBold;
+    const EpdGlyph* glyph = face ? face->getGlyphMetrics(cp, solidFallback) : nullptr;
     if (!glyph) {
       // Keep cursor movement stable when a base glyph is missing, but don't attach subsequent
       // combining marks to stale base metrics.
       if (!isCombining) {
         lastBaseX += fp4::toPixel(prevAdvanceFP);  // flush pending advance before resetting
+        // A missing shaped glyph still moves the pen by its shaped advance, as in drawText.
+        if (isShaped) lastBaseX += fp4::toPixel(advanceForRender(shaped.advanceOr(0), bold, halfSize));
         prevCp = 0;
         prevAdvanceFP = 0;
         lastBaseLeft = 0;
         lastBaseWidth = 0;
         lastBaseTop = 0;
       }
+      shaped.reset();
       continue;
     }
 
@@ -49,21 +61,23 @@ void EpdFont::getTextBounds(const char* string, const int startX, const int star
     const int raiseBy = isCombining ? combiningMark::raiseAboveBase(anchor, glyph->top, glyph->height, lastBaseTop) : 0;
 
     if (!isCombining && prevCp != 0) {
-      const auto kernFP = getKerning(prevCp, cp);  // 4.4 fixed-point kern
+      const auto kernFP = isShaped || shaping::isGlyphToken(prevCp) || face != fontForCodepoint(prevCp, fallback)
+                              ? 0
+                              : face->getKerning(prevCp, cp);  // 4.4 kern
       lastBaseX += fp4::toPixel(prevAdvanceFP + kernFP);
     }
 
+    const bool scale = halfSize && !isCombining;
     const int glyphBaseX = isCombining ? combiningMark::anchorOver(anchor, lastBaseX, lastBaseLeft, lastBaseWidth,
                                                                    glyph->left, glyph->width)
-                                       : lastBaseX;
-    const int glyphBaseY = startY - raiseBy;
+                                       : lastBaseX + (scale ? shaped.dx / 2 : shaped.dx);
+    const int glyphBaseY = startY - raiseBy + (scale ? shaped.dy / 2 : shaped.dy);
 
-    const bool scale = halfSize && !isCombining;
     const int left = scale ? glyph->left / 2 : glyph->left;
     const int top = scale ? glyph->top / 2 : glyph->top;
     const int width = scale ? (glyph->width + 1) / 2 : glyph->width;
     const int height = scale ? (glyph->height + 1) / 2 : glyph->height;
-    const int boldExtent = syntheticBold && width > 0 && height > 0 ? 1 : 0;
+    const int boldExtent = bold && width > 0 && height > 0 ? 1 : 0;
     *minX = std::min(*minX, glyphBaseX + left);
     *maxX = std::max(*maxX, glyphBaseX + left + width + boldExtent);
     *minY = std::min(*minY, glyphBaseY + top - height);
@@ -73,17 +87,18 @@ void EpdFont::getTextBounds(const char* string, const int startX, const int star
       lastBaseLeft = glyph->left;
       lastBaseWidth = glyph->width;
       lastBaseTop = glyph->top;
-      prevAdvanceFP = advanceForRender(glyph->advanceX, syntheticBold, halfSize);
+      prevAdvanceFP = advanceForRender(shaped.advanceOr(glyph->advanceX), bold, halfSize);
       prevCp = cp;
     }
+    shaped.reset();
   }
 }
 
-void EpdFont::getTextDimensions(const char* string, int* w, int* h, const bool syntheticBold,
-                                const bool halfSize) const {
+void EpdFont::getTextDimensions(const char* string, int* w, int* h, const EpdFont* fallback, const bool syntheticBold,
+                                const bool halfSize, const bool fallbackBold) const {
   int minX = 0, minY = 0, maxX = 0, maxY = 0;
 
-  getTextBounds(string, 0, 0, &minX, &minY, &maxX, &maxY, syntheticBold, halfSize);
+  getTextBounds(string, 0, 0, &minX, &minY, &maxX, &maxY, fallback, syntheticBold, halfSize, fallbackBold);
 
   *w = maxX - minX;
   *h = maxY - minY;
@@ -216,6 +231,11 @@ uint32_t EpdFont::applyLigatures(uint32_t cp, const char*& text) const {
     cp = lig;
   }
   return cp;
+}
+
+const EpdFont* EpdFont::fontForCodepoint(const uint32_t cp, const EpdFont* fallback) const {
+  if (!fallback || hasCodepoint(cp)) return this;
+  return fallback != this && fallback->hasCodepoint(cp) ? fallback : nullptr;
 }
 
 const EpdGlyph* EpdFont::getGlyph(const uint32_t cp) const {

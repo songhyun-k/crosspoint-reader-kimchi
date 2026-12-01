@@ -7,9 +7,15 @@ If CrossPoint enables external RAM on your device, you can load `.ttf`, `.otf`,
 and `.ttc` files directly. Otherwise, convert them to `.cpfont` files first.
 All devices can use `.cpfont` files.
 
+The font releases include a `LICENSE` file with the original font notices.
+If you distribute font copies, keep the applicable notices with those copies.
+The source notices are in [licenses/fonts.txt](../licenses/fonts.txt).
+
 ## Installing Fonts
 
-There are three ways to install `.cpfont` fonts. On supported devices you can also upload TTF/OTF families through the web UI or copy TTF/OTF/TTC files to the card.
+There are three ways to install `.cpfont` fonts. On devices with external RAM,
+you can copy TTF, OTF, and TTC files to the SD card. You can also upload TTF and
+OTF files through File Transfer.
 
 ### Option 1: Download from device (recommended)
 
@@ -23,13 +29,13 @@ There are three ways to install `.cpfont` fonts. On supported devices you can al
 1. Start **File Transfer** and connect through **Join Network** or **Create Hotspot**
 2. Open the web interface URL shown on the reader
 3. Navigate to the **Fonts** tab
-4. Upload `.cpfont` files using the upload form
+4. Upload `.cpfont` files, or upload `.ttf` and `.otf` files on a device with external RAM
 
 ### Option 3: Manual SD card copy
 
 1. Download font files from the
-   [crosspoint-fonts repository](https://github.com/crosspoint-reader/crosspoint-fonts)
-2. Copy font family folders to one of two locations on your SD card:
+   [Kimchi font catalog](https://github.com/songhyun-k/crosspoint-reader-kimchi/releases/tag/sd-fonts-m1-b4)
+2. Make one folder per family and put its `.cpfont` files inside. Copy the folders to one of two locations on your SD card:
 
    - `/.fonts/` — hidden directory (preferred; keeps the SD root tidy
      when mounted on a desktop)
@@ -77,42 +83,59 @@ file in the same family folder takes priority over TTF/OTF/TTC files, so keep
 the two formats in separate folders. If both font roots contain the same family
 name, the copy in `/.fonts/` takes priority.
 
-Direct fonts offer every whole point size from 8 to 22 pt. The **Fonts** tab in File Transfer accepts `.cpfont` and, on PSRAM devices, `.ttf` and `.otf`. Copy `.ttc` files to the card. To remove a loose font file, delete it from the card.
-The Fonts page can delete families stored in subfolders.
+Direct fonts offer every whole point size from 8 to 22 pt. On devices
+with external RAM, the **Fonts** tab in File Transfer accepts `.ttf` and `.otf`
+uploads as well as `.cpfont` files. To remove a loose font file, delete that
+file from the SD card. The Fonts page can delete families stored in subfolders.
+
+## Menu Fonts
+
+Choose a font under **Settings > Display > UI Font**, below **UI Theme**.
+A `.cpfont` family appears in the picker if it includes a 10 pt file. Kimchi
+uses that size for all menu text. Loading the bitmap must leave at least 50 KiB
+of free internal RAM; if loading fails, the new selection is not saved.
+On devices that support vector fonts, installed TTF, OTF, and TTC families also
+appear in the picker.
+
+The selected font is used for menus, library titles, and other interface text.
+The reader uses the built-in font for any characters missing from the selected
+font. If neither font covers a character, the reader skips it. Choose
+**Default** to restore the built-in menu fonts. USB Drive uses built-in fonts.
+File Transfer switches to built-in fonts when the web server starts.
 
 ## Non-Latin Scripts Fallback in the User Interface
 
 Kimchi's built-in 10 pt UI includes 2,350 common Hangul syllables. Titles and filenames may still contain characters the UI font cannot draw, even when the reading font covers them.
 
-To avoid shipping every script's glyph set in flash, CrossPoint instead reuses
-the SD-card font you already selected: when a UI string contains a character
-the built-in font cannot draw, that whole string is rendered with your selected
-SD-card font instead.
+When **UI Font** is set to **Default**, CrossPoint can reuse the font you
+selected for reading. If a title contains a character the built-in font
+cannot draw, CrossPoint can use your SD card font for the whole title.
 
-The fallback is **size-matched**. Unlike upstream's separate 8, 10 and 12 pt UI roles, Kimchi maps those roles to one **10 pt** font. Include a 10 pt file in a `.cpfont` family if you want it to supply UI fallback; 8 and 12 pt are not required for that purpose. On supported boards a direct TTF/OTF/TTC family can render the UI fallback at 10 pt.
+For this fallback, Kimchi uses the **10 pt** file from your reading family.
+If it is missing, other bitmap sizes are not substituted. On supported boards
+a direct TTF/OTF/TTC family can render the fallback at 10 pt.
 
-These UI sizes only take effect if the reader-size font also matches one of
-CrossPoint's built-in fallback-detection codepoints — see `kFallbackProbes` in
-`src/SdCardFontSystem.cpp` for the current list. A script outside that list
-gets no UI fallback even with the correct `.cpfont` sizes present.
+For `.cpfont` families, the reader checks sample characters before enabling automatic
+fallback. Once enabled, any character the built-in font lacks and the fallback
+contains can switch the whole title; the samples are not a character whitelist.
 
 For `.cpfont` families, **Settings > Reader > Font Size** lists every size the family ships,
 so a family built at 8,10,12,14,16,18 offers all six as reading sizes — the UI
 sizes are not hidden from the list. Reading at 8 pt is your call; if you would
-rather not see the small sizes there, convert two families (one with the UI
-sizes for fallback, one with only the reading sizes you want).
+rather keep the sizes separate, convert two families and select the menu
+family explicitly under **Settings > Display > UI Font**.
 
-When converting your own font, include the UI sizes:
+When converting your own font for both reading and the UI, include 10 pt:
 
     python3 lib/EpdFont/scripts/fontconvert_sdcard.py \
       MyCJKFont-Regular.otf \
       --intervals cjk \
-      --sizes 8,10,12,14,16,18 \
+      --sizes 10,12,14,16,18 \
       --style regular \
       --name MyCJKFont \
       --output-dir ./MyCJKFont/
 
-What this means in practice:
+With **UI Font** set to **Default**:
 
 - Select a non-Latin-capable SD font under **Settings > Reader > Font Family**
   (see [Installing Fonts](#installing-fonts) and the interval presets for
@@ -129,10 +152,77 @@ What this means in practice:
 - If no SD font is selected (a built-in reading font is active), there is no
   SD fallback; characters outside the built-in UI coverage may show as boxes.
 
+## Indic scripts
+
+Indic scripts need shaping: vowel signs move around their consonants,
+consonant clusters join into conjuncts (क्ष, ক্ষ, ஸ்ரீ), ra + virama becomes
+a reph above the next letter, and marks sit where the font places them.
+CrossPoint shapes these scripts with its own OpenType shaper (`lib/OtShaper`),
+which follows HarfBuzz's Indic and Universal Shaping Engine rules and is tested
+to produce identical glyphs, using the font's own OpenType tables, on every
+device:
+
+| Script | Languages (examples) | Preset | Download families |
+|---|---|---|---|
+| Devanagari | Hindi, Marathi, Nepali, Sanskrit, Konkani | `devanagari` | `NotoSansDevanagari`, `NotoSerifDevanagari` |
+| Bengali | Bengali (Bangla), Assamese, Manipuri | `bengali` | `NotoSansBengali`, `NotoSerifBengali` |
+| Gurmukhi | Punjabi | `gurmukhi` | `NotoSansGurmukhi`, `NotoSerifGurmukhi` |
+| Gujarati | Gujarati | `gujarati` | `NotoSansGujarati`, `NotoSerifGujarati` |
+| Odia | Odia (Oriya) | `oriya` | `NotoSansOriya`, `NotoSerifOriya` |
+| Tamil | Tamil | `tamil` | `NotoSansTamil`, `NotoSerifTamil` |
+| Telugu | Telugu | `telugu` | `NotoSansTelugu`, `NotoSerifTelugu` |
+| Kannada | Kannada, Tulu | `kannada` | `NotoSansKannada`, `NotoSerifKannada` |
+| Malayalam | Malayalam | `malayalam` | `NotoSansMalayalam`, `NotoSerifMalayalam` |
+| Sinhala | Sinhala | `sinhala` | `NotoSansSinhala`, `NotoSerifSinhala` |
+
+- **Fonts.** The families above are on the font download page and already
+  carry shaping data and Latin letters. Select one under
+  **Settings > Reader > Font Family**.
+- **Language.** Text is shaped in the book's language (its `dc:language`), so
+  fonts that draw a script differently per language get it right: Marathi and
+  Nepali use their own Devanagari letterforms and digits.
+- **Your own `.cpfont`.** Converting with a script's preset embeds the shaping
+  data automatically when the font has an OpenType `GSUB` table. Indic fonts
+  rarely include Latin letters, so add a Latin fallback and include the 10 pt
+  UI size:
+
+      python3 lib/EpdFont/scripts/fontconvert_sdcard.py \
+        --regular MyHindi-Regular.ttf --bold MyHindi-Bold.ttf \
+        --fallback-regular NotoSans-Regular.ttf --fallback-bold NotoSans-Bold.ttf \
+        --intervals devanagari,latin-ext,punctuation \
+        --sizes 10,12,14,16,18 \
+        --name MyHindi --output-dir ./MyHindi/
+
+  A font that covers several scripts can combine presets
+  (`--intervals devanagari,bengali,latin-ext`); its shaping data then covers
+  all of them. Pass `--no-shaping` to leave the shaping data out. Older
+  firmware ignores it, so the same files work everywhere.
+- **Direct TTF/OTF/TTC fonts** (devices with external RAM) shape straight from
+  the font file.
+- **Fonts without shaping data** still get their vowel signs in the right
+  order, but conjuncts show a visible virama (प्‌र, প্‌র).
+
+With **UI Font** set to **Default**, book titles and other interface text in
+these scripts can use the selected reader family as a size-matched fallback.
+Kimchi uses their 10 pt file for this fallback.
+
+On the X3 and X4, the reader uses the first SPIFFS data partition (at least
+384 KiB) to cache Indic font shaping tables. It assumes that partition is
+reserved for the cache. An unrecognized slot can be overwritten, even if a
+previous firmware stored other data there. If a cache entry is lost during a
+power cut, the reader can copy the table again from the SD font on next use.
+A slot holds up to 128 KiB; without flash, only tables of up to 16 KiB can be
+loaded into RAM.
+
+Opening a chapter for the first time takes longer than a Latin one, because every
+word is shaped while the chapter is laid out. Page turns do no shaping: the
+shaped words are stored with the chapter's cached layout. If the device runs
+short of memory while a chapter is laid out, some of its words may stay
+unshaped; **Delete Book Cache** lays the chapter out again.
+
 ## Available Pre-Built Fonts
 
-The current list of pre-built fonts is maintained in the
-[crosspoint-fonts repository](https://github.com/crosspoint-reader/crosspoint-fonts).
+The [Kimchi font catalog](https://github.com/songhyun-k/crosspoint-reader-kimchi/releases/tag/sd-fonts-m1-b4) lists the pre-built fonts used by this firmware.
 
 ## Converting Custom Fonts
 
@@ -168,7 +258,7 @@ To make `.cpfont` files for any device, convert your TrueType/OpenType fonts:
 > include the reader sizes (12–18). To also get fallback for this font's
 > script in the library, headers, and file browser (see
 > [Non-Latin Scripts Fallback in the User Interface](#non-latin-scripts-fallback-in-the-user-interface)),
-> add 10 pt for Kimchi: `--sizes 10,12,14,16,18`. For upstream 2.0's three UI roles, add 8 pt as well.
+> add 10 pt: `--sizes 10,12,14,16,18`.
 
 ### Available Unicode interval presets
 
@@ -176,11 +266,12 @@ To make `.cpfont` files for any device, convert your TrueType/OpenType fonts:
 |--------|----------|
 | `ascii` | U+0020–U+007E (Basic Latin) |
 | `latin1` | U+0080–U+00FF (Latin-1 Supplement) |
-| `latin-ext` | European languages (Latin + Extended-A/B + punctuation + currency + letterlike symbols such as ™ and № + minus sign + ligatures) |
+| `latin-ext` | European languages (Latin + Extended-A/B + combining diacritical marks + punctuation + currency + letterlike symbols such as ™ and № + minus sign + ligatures) |
 | `greek` | Greek + Extended Greek |
 | `cyrillic` | Cyrillic + Supplement |
 | `hebrew` | Hebrew + Alphabetic Presentation Forms |
 | `arabic` | Arabic + Supplement + Extended-A + Presentation Forms A/B (RTL, contextual shaping) |
+| `devanagari`, `bengali`, `gurmukhi`, `gujarati`, `oriya`, `tamil`, `telugu`, `kannada`, `malayalam`, `sinhala` | One Indic script's block + dandas + joiners; embeds OpenType shaping data (see [Indic scripts](#indic-scripts)) |
 | `georgian` | Georgian + Georgian Supplement |
 | `armenian` | Armenian |
 | `ethiopic` | Ethiopic + Extended |

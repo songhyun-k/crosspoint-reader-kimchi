@@ -5,8 +5,8 @@ These inputs are copied without modification from the user-provided
 The source files are tracked; `convert-korean-fonts.py` verifies their SHA256
 before conversion and never writes the inputs. The tracked snapshot
 `korean-font-sources.json` preserves copyright, author, family/style, version
-and embedded licensing metadata. Fonts are not relicensed by this repository's
-GPL source-code license.
+and embedded licensing metadata. Fonts retain their own terms, separate from the MIT license for the original
+CrossPoint code and the GPLv3 license for the combined firmware.
 
 ## Pretendard
 

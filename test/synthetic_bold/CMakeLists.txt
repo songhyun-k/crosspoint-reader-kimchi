@@ -5,6 +5,9 @@ add_executable(SyntheticBoldTest
   ${REPO_ROOT}/lib/EpdFont/EpdFont.cpp
   ${REPO_ROOT}/lib/EpdFont/EpdFontFamily.cpp
   ${REPO_ROOT}/lib/EpdFont/SdCardFont.cpp
+  ${REPO_ROOT}/lib/EpdFont/ComplexShaper.cpp
+  ${REPO_ROOT}/lib/EpdFont/FlashBlobCache.cpp
+  ${OT_SHAPER_SOURCES}
   ${REPO_ROOT}/lib/EpdFont/FontDecompressor.cpp
   ${REPO_ROOT}/freeink-sdk/libs/font/FreeInkFont/src/FontAlloc.c
   ${CMAKE_CURRENT_SOURCE_DIR}/stubs/MemoryManager.cpp
@@ -13,10 +16,12 @@ add_executable(SyntheticBoldTest
   ${REPO_ROOT}/lib/MiniBidi/BidiUtils.cpp
   ${REPO_ROOT}/lib/MiniBidi/minibidi.c
   ${REPO_ROOT}/lib/Utf8/Utf8.cpp
+  ${REPO_ROOT}/lib/Utf8/IndicReorder.cpp
   ${REPO_ROOT}/lib/Memory/BuildScratch.cpp
 )
 target_include_directories(SyntheticBoldTest PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/stubs
+  ${OT_SHAPER_INCLUDE_DIR}
   ${REPO_ROOT}/freeink-sdk/libs/font/FreeInkFont/include
   ${REPO_ROOT}/freeink-sdk/libs/display/FreeInkDisplay/include
   ${REPO_ROOT}/freeink-sdk/libs/hardware/MemoryManager/include

@@ -12,7 +12,9 @@ struct SdCardFontFamilyInfo {
 };
 class SdCardFontRegistry {
  public:
+  static constexpr size_t FAMILY_NAME_CAPACITY = 128;
   std::vector<SdCardFontFamilyInfo> families;
+  int getFamilyCount() const { return static_cast<int>(families.size()); }
   const std::vector<SdCardFontFamilyInfo>& getFamilies() const { return families; }
   const SdCardFontFamilyInfo* findFamily(const std::string& name) const {
     for (const auto& family : families) {

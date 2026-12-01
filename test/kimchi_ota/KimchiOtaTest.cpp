@@ -18,7 +18,13 @@ std::string json, lastUrl;
 std::vector<uint8_t> image;
 size_t chunkSize = 7;
 bool networkOk = true;
-uint16_t chip = 5;
+#if FREEINK_DEVICE_X4
+constexpr uint16_t chip = 5;  // ESP32-C3
+#elif FREEINK_DEVICE_ONEPAGE
+constexpr uint16_t chip = 20;  // ESP32-C61
+#else
+constexpr uint16_t chip = 9;  // ESP32-S3
+#endif
 }  // namespace ota_test
 
 // Network and silicon writes are mocked; versioning, streaming JSON, update
@@ -58,7 +64,6 @@ class KimchiOtaTest : public testing::Test {
     ota_test::networkOk = true;
     ota_test::powerSave = WIFI_PS_MIN_MODEM;
     ota_test::chunkSize = 7;
-    ota_test::chip = 5;
     std::ifstream fixture(OTA_FIXTURE_PATH);
     ASSERT_TRUE(fixture.good());
     ota_test::json.assign(std::istreambuf_iterator<char>(fixture), {});
@@ -67,7 +72,7 @@ class KimchiOtaTest : public testing::Test {
   static void setImageBoard(const std::string& board) {
     ota_test::image.assign(256, 0);
     ota_test::image[0] = 0xE9;
-    ota_test::image[12] = 5;
+    ota_test::image[12] = ota_test::chip;
     const std::string tag = "CROSSPOINT-BOARD-V1:" + board + ";";
     std::copy(tag.begin(), tag.end(), ota_test::image.begin() + 29);
   }
@@ -104,7 +109,7 @@ TEST_F(KimchiOtaTest, UsesKimchiLatestAndTheRealCompiledBoardTag) {
     ASSERT_EQ(updater.checkForUpdate(), OtaUpdater::OK);
     EXPECT_EQ(ota_test::lastUrl, kimchi_release::LATEST_URL);
     EXPECT_EQ(updater.getLatestVersion(), TEST_LATEST_VERSION);
-    EXPECT_EQ(updater.getOtaSize(), 256u);
+    EXPECT_EQ(updater.getTotalSize(), 256u);
     ASSERT_TRUE(updater.isUpdateNewer());
     EXPECT_EQ(updater.installUpdate(), OtaUpdater::OK);
     EXPECT_EQ(ota_test::lastUrl,
@@ -128,7 +133,9 @@ TEST_F(KimchiOtaTest, OnlyAnInstalledReleaseCandidateCanUpgradeToTheEqualStableV
     const bool promotesRc = std::string(TEST_BOARD_NAME) == "x4c" && tag != "0.0.0-kimchi.0";
     EXPECT_EQ(updater.checkForUpdate(), promotesRc ? OtaUpdater::OK : OtaUpdater::NO_UPDATE);
     EXPECT_EQ(updater.isUpdateNewer(), promotesRc);
-    if (!promotesRc) EXPECT_EQ(updater.installUpdate(), OtaUpdater::UPDATE_OLDER_ERROR);
+    if (!promotesRc) {
+      EXPECT_EQ(updater.installUpdate(), OtaUpdater::UPDATE_OLDER_ERROR);
+    }
   }
   EXPECT_EQ(ota_test::begins, 0u);
 }
@@ -170,7 +177,7 @@ TEST_F(KimchiOtaTest, AFailedRecheckClearsStaleDownloadState) {
   ota_test::networkOk = false;
   EXPECT_EQ(updater.checkForUpdate(), OtaUpdater::HTTP_ERROR);
   EXPECT_FALSE(updater.isUpdateNewer());
-  EXPECT_EQ(updater.getOtaSize(), 0u);
+  EXPECT_EQ(updater.getTotalSize(), 0u);
   EXPECT_EQ(updater.installUpdate(), OtaUpdater::UPDATE_OLDER_ERROR);
 }
 
@@ -203,7 +210,7 @@ TEST_F(KimchiOtaTest, FailedAndTruncatedOrOversizedDownloadsNeverActivateASlot) 
 TEST_F(KimchiOtaTest, ExistingChipAndStreamingBoardChecksStillRejectWrongImages) {
   OtaUpdater updater;
   ASSERT_EQ(updater.checkForUpdate(), OtaUpdater::OK);
-  ota_test::image[12] = 9;
+  ota_test::image[12] ^= 1;
   EXPECT_EQ(updater.installUpdate(), OtaUpdater::WRONG_DEVICE_ERROR);
   setImageBoard(std::string(TEST_BOARD_NAME) == "sticky" ? "x4pro" : "sticky");
   ota_test::chunkSize = 1;  // split every chip/header/board-tag boundary

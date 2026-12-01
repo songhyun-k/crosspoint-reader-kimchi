@@ -2,6 +2,7 @@
 
 #include <Epub/hyphenation/HyphenationConfig.h>
 #include <SdCardFontRegistry.h>
+#include <VectorFontSupport.h>
 
 #include <cstdint>
 #include <string>
@@ -48,6 +49,9 @@ class TextSettingsActivity final : public UiTabListActivity {
 #endif
     EmbeddedStyle,
     AntiAliasing,
+#if CROSSPOINT_VECTOR_FONTS
+    PublisherFonts,
+#endif
     Count
   };
 

@@ -144,6 +144,7 @@ void XtcReaderActivity::renderStatusBarOverlay(GfxRenderer& renderer, const Stat
 }
 
 void XtcReaderActivity::renderPage() {
+  const ReaderUtils::ReaderRefreshScope readerRefresh;
   const auto showError = [this](const StrId message) {
     renderer.clearScreen();
     renderer.drawCenteredText(UI_12_FONT_ID, 300, I18N.get(message), true, EpdFontFamily::BOLD);

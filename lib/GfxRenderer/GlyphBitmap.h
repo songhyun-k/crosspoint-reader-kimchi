@@ -91,8 +91,9 @@ __attribute__((always_inline)) inline void paint(uint8_t* buffer, int destinatio
 //   both grays, LSB paints dark gray only. 1bpp glyphs paint ink with state on
 //   every plane.
 // Clipping happens before pixel decoding, so fully hidden glyphs cost nothing.
-inline void draw(const uint8_t* bitmap, int width, int height, bool twoBit, Plane plane, bool state,
-                 const Target& target, Clip clip) {
+template <bool paired>
+inline void drawImpl(const uint8_t* bitmap, int width, int height, bool twoBit, Plane plane, bool state,
+                     const Target& target, Clip clip, uint8_t* secondBuffer, bool syntheticBold) {
   // Bit n of levels set means source value n is painted.
   uint8_t levels = 0x02;
   bool clearBits = state;
@@ -101,11 +102,19 @@ inline void draw(const uint8_t* bitmap, int width, int height, bool twoBit, Plan
     if (plane != Plane::BW) clearBits = false;
   }
 
+  const auto paintPixel = [&](int destination, uint8_t ink) __attribute__((always_inline)) {
+    paint(target.buffer, destination, ink, levels, clearBits);
+    if constexpr (paired) {
+      const uint8_t secondLevels = twoBit && plane != Plane::BW ? 0x06 : levels;
+      paint(secondBuffer, destination, ink, secondLevels, clearBits);
+    }
+  };
+
   // Intersect with the glyph bounds, then with the panel width and the
   // buffered row band.
   clip.left = std::max(clip.left, 0);
   clip.top = std::max(clip.top, 0);
-  clip.right = std::min(clip.right, width);
+  clip.right = std::min(clip.right, width + syntheticBold);
   clip.bottom = std::min(clip.bottom, height);
   clipToRect(target.frame, 0, target.originY, target.width, target.originY + target.rows, clip);
   if (clip.left >= clip.right || clip.top >= clip.bottom) return;
@@ -122,20 +131,33 @@ inline void draw(const uint8_t* bitmap, int width, int height, bool twoBit, Plan
     int source = y * width + clip.left;
     int destination = rowBit;
     int remaining = clip.right - clip.left;
+    if (syntheticBold) {
+      // Merge coverage before plane selection, including a neighbour hidden by the left clip.
+      const auto sample = [&](int pos) -> uint8_t {
+        return twoBit ? (bitmap[pos >> 2] >> (6 - (pos & 3) * 2)) & 3 : (bitmap[pos >> 3] >> (7 - (pos & 7))) & 1;
+      };
+      uint8_t previous = clip.left ? sample(source - 1) : 0;
+      for (int x = clip.left; x < clip.right; ++x, ++source, destination += stepX) {
+        const uint8_t ink = x < width ? sample(source) : 0;
+        paintPixel(destination, std::max(previous, ink));
+        previous = ink;
+      }
+      continue;
+    }
     if (twoBit) {
       // Rows are bit-contiguous, not byte-padded. Align after any clipped prefix.
       while (remaining && (source & 3)) {
-        paint(target.buffer, destination, (bitmap[source >> 2] >> (6 - (source & 3) * 2)) & 3, levels, clearBits);
+        paintPixel(destination, (bitmap[source >> 2] >> (6 - (source & 3) * 2)) & 3);
         ++source;
         destination += stepX;
         --remaining;
       }
       while (remaining >= 4) {
         const uint8_t packed = bitmap[source >> 2];
-        paint(target.buffer, destination, packed >> 6, levels, clearBits);
-        paint(target.buffer, destination + stepX, (packed >> 4) & 3, levels, clearBits);
-        paint(target.buffer, destination + 2 * stepX, (packed >> 2) & 3, levels, clearBits);
-        paint(target.buffer, destination + 3 * stepX, packed & 3, levels, clearBits);
+        paintPixel(destination, packed >> 6);
+        paintPixel(destination + stepX, (packed >> 4) & 3);
+        paintPixel(destination + 2 * stepX, (packed >> 2) & 3);
+        paintPixel(destination + 3 * stepX, packed & 3);
         source += 4;
         destination += 4 * stepX;
         remaining -= 4;
@@ -145,11 +167,23 @@ inline void draw(const uint8_t* bitmap, int width, int height, bool twoBit, Plan
     while (remaining--) {
       const uint8_t ink = twoBit ? ((bitmap[source >> 2] >> (6 - (source & 3) * 2)) & 3)
                                  : ((bitmap[source >> 3] >> (7 - (source & 7))) & 1);
-      paint(target.buffer, destination, ink, levels, clearBits);
+      paintPixel(destination, ink);
       ++source;
       destination += stepX;
     }
   }
+}
+
+inline void draw(const uint8_t* bitmap, int width, int height, bool twoBit, Plane plane, bool state,
+                 const Target& target, Clip clip, bool syntheticBold = false) {
+  drawImpl<false>(bitmap, width, height, twoBit, plane, state, target, clip, nullptr, syntheticBold);
+}
+
+// Identical geometry and clipping for both planes; decode each source pixel once.
+inline void drawGrayPair(const uint8_t* bitmap, int width, int height, bool twoBit, bool absolute, bool state,
+                         const Target& lsb, uint8_t* msb, Clip clip, bool syntheticBold = false) {
+  drawImpl<true>(bitmap, width, height, twoBit, absolute ? Plane::BW : Plane::GrayLSB, state, lsb, clip, msb,
+                 syntheticBold);
 }
 
 }  // namespace glyphBitmap

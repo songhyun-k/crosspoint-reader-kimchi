@@ -51,6 +51,24 @@ int main() {
     assert(disk["fontFamily"].as<int>() == (index == 0 ? 1 : 3));
   }
 
+  const std::string readerName(80, 'R'), uiName(81, 'U');
+  SdCardFontRegistry registry;
+  registry.families.push_back({readerName, {10, 14}});
+  auto family = buildFontFamilySetting(&registry);
+  assert(family.enumStringValues.size() == 3 && family.enumStringValues[2] == readerName);
+  disk["uiFontFamilyName"] = uiName;
+  disk["language"] = "EN";
+  disk["characterWrap"] = 0;
+  assert(SETTINGS.loadFromFile());
+  family.valueSetter(2);
+  reloadClean();
+  assert(family.valueGetter() == 2 && disk["sdFontFamilyName"] == readerName && disk["uiFontFamilyName"] == uiName);
+  assert(SETTINGS.language == static_cast<uint8_t>(Language::EN) && disk["language"] == "EN");
+  assert(SETTINGS.characterWrap == 0 && disk["characterWrap"] == 0);
+  family.valueSetter(0);
+  reloadClean();
+  assert(disk["sdFontFamilyName"].isNull() && disk["uiFontFamilyName"] == uiName);
+
   for (int id : {0, 2}) {
     for (bool explicitSd : {false, true}) {
       disk.clear();

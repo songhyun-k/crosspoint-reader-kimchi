@@ -49,6 +49,7 @@ jobs:
         run: |
           mkdir -p dist
           find lib/EpdFont/scripts/output -name '*.cpfont' -exec cp {} dist/ \;
+          cp licenses/fonts.txt dist/LICENSE
 
       - name: Compute release tags
         id: tags
@@ -99,7 +100,7 @@ jobs:
 
           NOTES="Current font catalog. Immutable copy: https://github.com/${{ env.FONTS_REPO }}/releases/tag/${{ steps.tags.outputs.versioned }}"
           if gh release view "$BASE" --repo "${{ env.FONTS_REPO }}" >/dev/null 2>&1; then
-            gh release upload "$BASE" dist/*.cpfont --clobber --repo "${{ env.FONTS_REPO }}"
+            gh release upload "$BASE" dist/*.cpfont dist/LICENSE --clobber --repo "${{ env.FONTS_REPO }}"
             gh release upload "$BASE" dist/fonts.json --clobber --repo "${{ env.FONTS_REPO }}"
             gh release edit "$BASE" --latest=false --notes "$NOTES" --repo "${{ env.FONTS_REPO }}"
           else

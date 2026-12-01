@@ -48,6 +48,7 @@ class HalDisplay {
   void displayGrayscaleBase(RefreshMode = HALF_REFRESH, bool = false) {}
   void preconditionGrayscale() {}
   void preconditionGrayscale(uint16_t, uint16_t, uint16_t, uint16_t) {}
+  bool displayRetainedGrayscaleOverlay(uint16_t, uint16_t, uint16_t, uint16_t, bool) { return false; }
   void copyGrayscaleLsbBuffers(const uint8_t*) {}
   void copyGrayscaleMsbBuffers(const uint8_t*) {}
   void displayGrayBuffer(bool = false) {}

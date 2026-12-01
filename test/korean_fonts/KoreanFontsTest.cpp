@@ -43,7 +43,7 @@ TEST(KoreanFontsTest, RetainsAllAgreedSyllablesAndHanja) {
 TEST(KoreanFontsTest, CompiledUiTranslationsHaveRealBuiltInGlyphs) {
   const EpdFont ui(&kimchi_ui_10_regular);
   for (const Language language : {Language::EN, Language::KO}) {
-    const auto* p = reinterpret_cast<const uint8_t*>(I18n::getCharacterSet(language));
+    const auto* p = reinterpret_cast<const uint8_t*>(CHARACTER_SETS[static_cast<size_t>(language)]);
     while (const uint32_t cp = utf8NextCodepoint(&p)) {
       if (cp < 0x20) continue;
       EXPECT_TRUE(ui.hasCodepoint(cp)) << "missing U+" << std::hex << cp;

@@ -34,11 +34,16 @@ with tempfile.TemporaryDirectory() as directory:
     stub("HalTiltSensor.h", "inline struct { bool isAvailable() const { return false; } } halTiltSensor;")
     stub("HalGPIO.h", "inline struct { bool hasToggleSwitch() const { return false; } } gpio;")
     stub("BoardConfig.h", """namespace BoardConfig {
+        enum class Board { XteinkX3, XteinkX3Uc8279, XteinkX4, XteinkX4Pro };
+        enum class InputStyle { DigitalConfirmPowerHold, Touch };
+        inline struct { Board board; InputStyle inputStyle; } ACTIVE{Board::XteinkX4Pro, InputStyle::Touch};
+        inline bool isEegoA4() { return false; }
         inline bool hasHomeKey() { return true; }
         inline bool hasTouch() { return true; }
         inline bool isX4Pro() { return true; }
     }""")
     stub("Arduino.h", "#include <string>\nusing String = std::string;")
+    stub("base64.h", "namespace base64 { std::string encode(const char*); }")
     stub("MD5Builder.h", """struct MD5Builder {
         void begin(); void add(const char*); void calculate(); std::string toString();
     };""")
@@ -46,7 +51,7 @@ with tempfile.TemporaryDirectory() as directory:
                    cwd=ROOT, stdout=subprocess.DEVNULL, check=True)
     includes = [work, arduinojson,
                 "test/korean_fonts/stubs", "test/xtc_memory/stubs", "src", "src/activities/settings",
-                "lib/I18n", "lib/Epub", "lib/Serialization", "lib/BlePageTurner/include",
+                "lib/I18n", "lib/EpdFont", "lib/Epub", "lib/Serialization", "lib/BlePageTurner/include",
                 "freeink-sdk/libs/network/BleKeyboardHost/include", "lib/HttpHeader", "lib/KOReaderSync"]
     subprocess.run(["c++", "-std=c++20", "-DCP_HYPHENATION_LANGS=0", "-ffunction-sections", "-fdata-sections",
                     *(f"-I{p}" for p in includes), work / "CrossPointSettings.cpp", work / "SettingsList.cpp",

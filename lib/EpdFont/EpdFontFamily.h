@@ -1,4 +1,10 @@
 #pragma once
+#include <VectorFontSupport.h>
+
+#if CROSSPOINT_VECTOR_FONTS
+#include <atomic>
+#endif
+
 #include "EpdFont.h"
 
 class EpdFontFamily {
@@ -33,16 +39,21 @@ class EpdFontFamily {
   float getSizeInPixels() const { return sizeInPixels; }
   void getTextDimensions(const char* string, int* w, int* h, Style style = REGULAR) const;
   const EpdFontData* getData(Style style = REGULAR) const;
-  const EpdGlyph* getGlyph(uint32_t cp, Style style = REGULAR) const;
-  const EpdGlyph* getGlyphMetrics(uint32_t cp, EpdGlyph& solidFallback, Style style = REGULAR) const {
-    return getFont(style)->getGlyphMetrics(cp, solidFallback);
-  }
+  const EpdGlyph* getGlyph(uint32_t cp, Style style = REGULAR, const EpdFontData** glyphData = nullptr) const;
+  const EpdGlyph* getGlyphMetrics(uint32_t cp, EpdGlyph& solidFallback, Style style = REGULAR,
+                                  const EpdFontData** glyphData = nullptr) const;
+  void setGlyphFallback(const EpdFontFamily* fallback) { glyphFallback = fallback; }
+#if CROSSPOINT_VECTOR_FONTS
+  void setGlyphLoadFailureFlag(const std::atomic<bool>* failure) { glyphLoadFailed = failure; }
+#endif
+  const EpdFont* glyphFont(uint32_t cp, Style style) const;
+  bool hasGlyphFallback() const { return glyphFallback != nullptr; }
   /// Returns true if the resolved style's font can render `cp` directly
   /// (interval coverage only — see EpdFont::hasCodepoint).
   bool hasCodepoint(uint32_t cp, Style style = REGULAR) const;
   int8_t getKerning(uint32_t leftCp, uint32_t rightCp, Style style = REGULAR) const;
   uint32_t applyLigatures(uint32_t cp, const char*& text, Style style = REGULAR) const;
-  bool needsSyntheticBold(Style style) const;
+  bool needsSyntheticBold(Style style, const EpdFontData* glyphData = nullptr) const;
   static constexpr bool hasTextDecoration(const Style style) {
     return (static_cast<uint8_t>(style) & TEXT_DECORATION_MASK) != 0;
   }
@@ -53,6 +64,14 @@ class EpdFontFamily {
   const EpdFont* italic;
   const EpdFont* boldItalic;
   float sizeInPixels;
+  const EpdFontFamily* glyphFallback = nullptr;
+#if CROSSPOINT_VECTOR_FONTS
+  const std::atomic<bool>* glyphLoadFailed = nullptr;
+#endif
+
+  bool useFallbackOnly() const;
+
+  const EpdFont* fallbackFont(Style style) const;
 
   const EpdFont* getFont(Style style) const;
 };

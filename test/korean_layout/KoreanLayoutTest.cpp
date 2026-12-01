@@ -153,6 +153,39 @@ TEST_F(KoreanLayoutTest, GluedCjkHasNoInsertedSpacingButRealGapsReachTheRightEdg
   EXPECT_EQ(block.wordXpos(last) + renderer.getTextAdvanceX(1, block.wordText(last), R), 227);
 }
 
+TEST_F(KoreanLayoutTest, LateComplexOrRtlWordDoesNotStretchGluedHangul) {
+  const int hanWidth = renderer.getTextAdvanceX(1, "한", R);
+  const int width = hanWidth + renderer.getTextAdvanceX(1, "글", B) + 3;
+  for (const char* tail : {"क्षेत्र", "שלום"}) {
+    SCOPED_TRACE(tail);
+    lines.clear();
+    ParsedText text(false, false, zeroIndent(), 0, true);
+    text.addWord("한", R);
+    text.addWord("글", B, false, true, 1);
+    layout(text, width, false);
+    ASSERT_TRUE(lines.empty());
+    text.addWord(tail, R, false, false, 3);
+    layout(text, width);
+    ASSERT_GE(lines.size(), 2u);
+    ASSERT_EQ(contents({lines[0]}), "한글");
+    const auto& first = *lines[0].block;
+    ASSERT_EQ(first.wordCount(), 2u);
+    EXPECT_EQ(first.wordXpos(1) - first.wordXpos(0), hanWidth);
+  }
+}
+
+TEST_F(KoreanLayoutTest, CharacterWrapCanBreakBeforeGluedHangul) {
+  ParsedText text(false, false, zeroIndent(), 0, true);
+  text.addWord("가", R);
+  text.addWord("한", R, false, false, 2);
+  text.addWord("글", B, false, true, 3);
+  layout(text, renderer.getTextAdvanceX(1, "가 한", R));
+  ASSERT_EQ(lines.size(), 2u);
+  EXPECT_EQ(contents({lines[0]}), "가한");
+  EXPECT_EQ(contents({lines[1]}), "글");
+  EXPECT_EQ(lines[1].offset, 3u);
+}
+
 TEST_F(KoreanLayoutTest, TurningCharacterWrapOffRestoresUpstreamCjkGapExpansion) {
   // 2.0 keeps Hangul words intact in word mode. Use Han for its stretchable CJK boundaries.
   const std::string source = "一一一一一一一一一一一一一一";
@@ -302,7 +335,7 @@ TEST_F(KoreanLayoutTest, RealSectionCacheRebuildsOnSettingChangeAndKeepsVisibleP
     Section built(epub, 0, renderer);
     ASSERT_TRUE(built.createSectionFile(spec));
     EXPECT_TRUE(built.isBuildComplete());
-    ASSERT_EQ(storage_test::files.at("cache/sections/0.bin").front(), 104);
+    ASSERT_EQ(storage_test::files.at("cache/sections/0.bin").front(), 105);
     ASSERT_GT(built.pageCount, 5);
     auto page = built.loadPage(2);
     ASSERT_NE(page, nullptr);
@@ -322,18 +355,27 @@ TEST_F(KoreanLayoutTest, RealSectionCacheRebuildsOnSettingChangeAndKeepsVisibleP
     ASSERT_TRUE(unopened.getPageForParagraphIndex(1));
     ASSERT_TRUE(unopened.getParagraphIndexForPage(0));
     ASSERT_TRUE(unopened.getPageForListItemIndex(1));
-    for (uint8_t old : {73, 103, 0xFE - (73 - 28), 0xFE - (103 - 28)}) {
+    for (uint8_t old :
+         {0, 73, 77, 103, 104, 0xFE - (73 - 28), 0xFE - (77 - 28), 0xFE - (103 - 28), 0xFE - (104 - 28)}) {
+      storage_test::files["cache/sections/0.bin"] = saved;
       storage_test::files["cache/sections/0.bin"].front() = old;
       EXPECT_FALSE(unopened.getPageForAnchor("end"));
       EXPECT_FALSE(unopened.getPageForParagraphIndex(1));
       EXPECT_FALSE(unopened.getParagraphIndexForPage(0));
       EXPECT_FALSE(unopened.getPageForListItemIndex(1));
+      EXPECT_FALSE(unopened.getPageForVisibleTextOffset(1));
+      EXPECT_FALSE(unopened.getCachedPageCount());
+      EXPECT_FALSE(reloaded.loadSectionFile(spec));
     }
-    EXPECT_FALSE(reloaded.loadSectionFile(spec));
     storage_test::files["cache/sections/0.bin"] = saved;
   }
   {
     Section changed(epub, 0, renderer);
+    const auto saved = storage_test::files.at("cache/sections/0.bin");
+    spec.publisherFonts = PublisherFonts::Accents;
+    EXPECT_FALSE(changed.loadSectionFile(spec));
+    storage_test::files["cache/sections/0.bin"] = saved;
+    spec.publisherFonts = PublisherFonts::Off;
     spec.characterWrap = false;
     EXPECT_FALSE(changed.loadSectionFile(spec));
     EXPECT_FALSE(Storage.exists("cache/sections/0.bin"));
@@ -343,7 +385,7 @@ TEST_F(KoreanLayoutTest, RealSectionCacheRebuildsOnSettingChangeAndKeepsVisibleP
   }
 }
 
-TEST_F(KoreanLayoutTest, RealPartialCacheAlsoRejectsAChangedCharacterWrapSetting) {
+TEST_F(KoreanLayoutTest, RealPartialCacheRejectsOldVersionsAndChangedSettings) {
   std::string html = "<html><body><p>";
   for (int i = 0; i < 2000; ++i) html += "가나다라마바사 아자차카타파하 ";
   html += "</p></body></html>";
@@ -366,10 +408,16 @@ TEST_F(KoreanLayoutTest, RealPartialCacheAlsoRejectsAChangedCharacterWrapSetting
   EXPECT_TRUE(reopened.isPartial());
   ASSERT_NE(reopened.loadPage(0), nullptr);
   const auto saved = storage_test::files.at("cache/sections/0.bin");
-  ASSERT_EQ(saved.front(), 0xFE - (104 - 28));
-  storage_test::files["cache/sections/0.bin"].front() = 0xFE - (103 - 28);
+  ASSERT_EQ(saved.front(), 0xFE - (105 - 28));
+  for (uint8_t old : {0xFE - (77 - 28), 0xFE - (104 - 28)}) {
+    storage_test::files["cache/sections/0.bin"].front() = old;
+    EXPECT_FALSE(reopened.loadSectionFile(spec));
+    storage_test::files["cache/sections/0.bin"] = saved;
+  }
+  spec.publisherFonts = PublisherFonts::All;
   EXPECT_FALSE(reopened.loadSectionFile(spec));
   storage_test::files["cache/sections/0.bin"] = saved;
+  spec.publisherFonts = PublisherFonts::Off;
   spec.characterWrap = false;
   EXPECT_FALSE(reopened.loadSectionFile(spec));
   storage_test::files["cache/sections/0.bin"] = saved;
