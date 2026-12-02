@@ -51,7 +51,7 @@ Repository-local skills live under `.agents/skills/`. Their descriptions identif
 
 A PR is a long-term maintenance commitment. Working code is not enough: prefer the simplest design that meets the real requirement, fits `SCOPE.md`, and can be understood and maintained by its human owner.
 
-Fully autonomous end-to-end agents are forbidden. Review subagents inspect code,
+The sole exception to the per-run approval and handoff rules below is the [owner-authorized Kimchi maintainer](docs/kimchi-maintainer.md). It applies only to that scheduled fork workflow, not to ad hoc agent sessions. Other fully autonomous end-to-end agents are forbidden. Review subagents inspect code,
 diffs, history, and recorded checks only. The main agent owns verification:
 reviewers may not write files (including temporary diagnostics), run tests/builds,
 commit, publish, deploy, or flash.
