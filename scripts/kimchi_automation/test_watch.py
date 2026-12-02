@@ -17,17 +17,40 @@ class WatchTests(unittest.TestCase):
         for name,value in [('HOME',self.home),('STATE',self.state),('REPO',self.home/'repo')]:
             p=patch.object(w,name,value); p.start(); self.addCleanup(p.stop)
 
-    def test_bootstrap_ignores_old_releases_but_not_missing_current_rc(self):
-        data=({'master':'s'}, {'master':'m'}, {'2.0.0':'s','2.1.0rc':'r'}, {},
-              [(10,'2.0.0',False,'2026-01'),(11,'2.1.0rc',True,'2026-02')], '2.0.0')
-        with patch.object(w,'refresh',return_value=data),patch.object(w,'tag_oids',return_value=data[2]),patch.object(w,'configured',return_value='2.0.0-kimchi.0'),patch.object(w,'ancestor',return_value=True),patch('builtins.print'):
-            w.process('init'); w.process('plan')
-        ledger=json.loads(self.state.read_text()); self.assertEqual(ledger['historical'],['10'])
-        jobs=list(w.release_jobs(data[4],data[2],data[2],ledger)); self.assertEqual([(j.lane,j.tag) for j in jobs],[('sync/upstream-2.1.0','2.1.0-kimchi.0rc')]); self.assertFalse(ledger['results'])
+    def test_bootstrap_baselines_all_public_releases_and_only_plans_new_events(self):
+        tags={'2.0.0':'s','2.1.0rc':'r'}; releases=[(10,'2.0.0',False,'a'),(11,'2.1.0rc',True,'b')]
+        data=({'master':'s','release/2.1':'r'}, {'master':'m'}, tags, {}, releases, '2.0.0')
+        self.stub('refresh',return_value=data); self.stub('tag_oids',return_value=tags)
+        self.stub('ancestor',return_value=True)
+        with patch('builtins.print') as log:
+            w.process('init'); w.process('plan'); log.assert_not_called()
+            tags['2.1.0rc2']='r2'; releases.append((12,'2.1.0rc2',True,'c'))
+            w.process('init')  # Existing ledger: do not baseline a newly arrived RC.
+            self.assertEqual(log.call_args.args[0],'rc sync/upstream-2.1.0rc ← r2 2.1.0-kimchi.0rc2')
+        ledger=json.loads(self.state.read_text())
+        self.assertEqual([(j.release_id,j.kind) for j in w.release_jobs(releases,tags,tags,ledger)],[('12','rc')])
+        # A real publication of the final tag is distinct, even at an already-seen SHA.
+        tags['2.1.0']='r'; ledger['tags']['2.1.0']=ledger['tag_oids']['2.1.0']='r'
+        releases.remove((11,'2.1.0rc',True,'b')); releases.append((11,'2.1.0',False,'d'))
+        self.assertEqual([(j.kind,j.lane) for j in w.release_jobs(releases,tags,tags,ledger)],
+                         [('rc','sync/upstream-2.1.0rc'),('stable','sync/upstream-2.1.0')])
+
+    def test_rc_base_is_existing_rc_and_stable_can_build_on_it(self):
+        rc='sync/upstream-2.1.0rc'; refs={'master':'m',rc:'r'}
+        self.stub('compatible',return_value=True); self.stub('configured',return_value='2.0.0-kimchi.0')
+        for lane,kind in [(rc,'rc'),('sync/upstream-2.1.0','stable')]:
+            self.assertEqual(w.verified_base(w.Job(lane,'u',kind,'2.1.0-kimchi.0'),{},refs,{}),'r')
+
+    def test_previously_completed_shared_branch_rc_is_not_replayed_on_upgrade(self):
+        tags={'2.1.0rc':'u1','2.1.0rc2':'u2'}
+        ledger={'historical':[],'tags':tags,'tag_oids':tags,'results':{'sync/upstream-2.1.0:rc:1:u1':'c1'}}
+        events=[(1,'2.1.0rc',True,'a'),(2,'2.1.0rc2',True,'b')]
+        jobs=list(w.release_jobs(events,tags,tags,ledger))
+        self.assertEqual([(j.lane,j.upstream_tag) for j in jobs],[('sync/upstream-2.1.0rc','2.1.0rc2')])
 
     def test_moved_tag_does_not_suppress_other_lane_or_republish(self):
         tags={'2.1.0rc':'original','v2.2.0-rc-2':'new'}
-        ledger={'historical':['8'],'tags':tags,'tag_oids':tags}
+        ledger={'historical':['8'],'tags':tags,'tag_oids':tags,'results':{}}
         releases=[(8,'2.1.0rc',True,'a'),(9,'v2.2.0-rc-2',True,'b')]
         jobs=list(w.release_jobs(releases,tags,{**tags,'2.1.0rc':'new annotation, same commit'},ledger))
         self.assertEqual([j.tag for j in jobs],['2.2.0-kimchi.0rc2']); self.assertEqual(len(list((self.home/'outbox').iterdir())),1)
@@ -46,7 +69,7 @@ class WatchTests(unittest.TestCase):
     def test_release_and_branch_same_sha_are_independent_events(self):
         tags={'2.1.0rc':'s','2.1.0':'s'}
         jobs=list(w.release_jobs([(12,'2.1.0rc',True,'a'),(13,'2.1.0',False,'b')],tags,tags,
-                                 {'historical':[],'tags':tags,'tag_oids':tags}))
+                                 {'historical':[],'tags':tags,'tag_oids':tags,'results':{}}))
         self.assertEqual({(j.kind,j.tag) for j in jobs},{('rc','2.1.0-kimchi.0rc'),('stable','2.1.0-kimchi.0')})
 
     def test_maintenance_patch_never_bases_on_newer_master(self):
@@ -87,7 +110,8 @@ class WatchTests(unittest.TestCase):
         self.push.side_effect=check_pin
         self.release.side_effect=[RuntimeError('upload interrupted'),'RC2 URL','RC1 URL']
         with patch.object(w.time,'time',return_value=1): w.process('work')
-        self.assertEqual(remote['sync/upstream-2.1.0'],'c2')
+        self.assertEqual(remote['sync/upstream-2.1.0rc'],'c2')
+        self.assertNotIn('sync/upstream-2.1.0',remote)
         errors=json.loads(self.state.read_text())['errors']
         self.assertTrue(any('bad-version' in key for key in errors))
         first=self.release.call_args_list[0]; self.assertEqual(first.kwargs,{'release_id':1})
@@ -100,7 +124,7 @@ class WatchTests(unittest.TestCase):
         with patch.object(w.time,'time',return_value=60000): w.process('work')
         self.assertEqual(self.release.call_args,first); self.assertEqual(self.push.call_count,2)
         self.assertEqual(self.merges.call_count,2); self.assertEqual(self.check.call_count,2)
-        self.assertEqual(remote['sync/upstream-2.1.0'],'c2')
+        self.assertEqual(remote['sync/upstream-2.1.0rc'],'c2')
 
     def test_arm_requires_new_full_gate_then_waits_until_next_invocation(self):
         self.worker(); arm=self.state.parent/'arm-on-pass'; live=self.state.parent/'live'; arm.touch()

@@ -117,12 +117,14 @@ def release_jobs(releases, tags, raw, ledger):
         source = tags[name]; prior = ledger['tags'].get(name)
         if prior != source or ledger['tag_oids'][name] != raw[name]:
             notice('moved:'+str(rid),f'공식 태그 {name}의 객체 또는 커밋이 바뀌었습니다. 해당 릴리스만 보류합니다.'); continue
-        if str(rid) in ledger['historical']: continue
+        if str(rid) in ledger['historical'] or f'{rid}:{name}' in ledger['historical']: continue
         try: version,tag = parse_release(name,pre)
         except ValueError:
             if not re.match(r'^v?\d',name): continue  # font and tooling releases are not firmware
             yield Job('sync/upstream-release-'+str(rid),source,'unknown','',upstream_tag=name,release_id=str(rid)); continue
-        yield Job('sync/upstream-'+version.split('-')[0],source,'rc' if pre else 'stable',version,tag,name,str(rid))
+        line='sync/upstream-'+version.split('-')[0]
+        if pre and f'{line}:rc:{rid}:{source}' in ledger['results']: continue  # Already published by the old shared-lane worker.
+        yield Job(line+'rc' if pre else line,source,'rc' if pre else 'stable',version,tag,name,str(rid))
 
 
 def compatible(sha, source, branches):
@@ -138,9 +140,7 @@ def verified_base(job, branches, remote, fork_tags):
         if not compatible(sha,job.source,branches): raise ValueError(f'{job.lane}: official release diverged; keep existing branch intact')
         return sha
     candidates=[]
-    if job.version:
-        for name in [job.lane+'rc', 'sync/upstream-'+job.upstream_tag] if job.upstream_tag else []:
-            if name in remote: candidates.append(remote[name])
+    if job.kind=='stable' and job.lane+'rc' in remote: candidates.append(remote[job.lane+'rc'])
     if job.version and ver(configured(remote['master']))[:3] <= ver(job.version)[:3]: candidates.append(remote['master'])
     eligible = [(ver(t.lstrip('v')),s) for t,s in fork_tags.items() if re.fullmatch(r'v?\d+\.\d+\.\d+-kimchi\.\d+',t) and (not job.version or ver(t.lstrip('v'))[:3] <= ver(job.version)[:3])]
     candidates.extend(s for _,s in sorted(eligible,reverse=True))
@@ -302,13 +302,10 @@ def process_jobs(mode,armed):
     branches,remote,tags,fork_tags,releases,latest=refresh()
     raw=tag_oids()
     if ledger is None:
-        # Ignore releases up to the last installed stable cutoff, except for identity checks on subsequent polls.
-        cutoff=ver(configured(remote['master']))[:3]; historical=[]
-        for rid,name,pre,_ in releases:
-            try: v,_tag=parse_release(name,pre)
-            except ValueError: historical.append(str(rid)); continue
-            if ver(v)[:3]<=cutoff: historical.append(str(rid))
-        ledger={'historical':historical,'tags':{},'tag_oids':{},'results':{},'observed':{},'errors':{}}
+        # The first poll records what already exists; a missing fork RC is not an upstream event.
+        ledger={'historical':[f'{rid}:{tag}' for rid,tag,_,_ in releases],
+                'initial_lines':{n:s for n,s in branches.items() if n in {'master','main'} or n.startswith('release/')},
+                'tags':{},'tag_oids':{},'results':{},'observed':{},'errors':{}}
     jobs=[]
     for name,source in tags.items():
         ledger['tag_oids'].setdefault(name,raw[name]); ledger['tags'].setdefault(name,source)
@@ -325,6 +322,7 @@ def process_jobs(mode,armed):
         if kind=='sync' and name in {'master','main'} and ancestor(sha,remote['master']): continue
         if mode=='live': ledger['observed'][name]=sha
         if lane in remote and ancestor(sha,remote[lane]): continue
+        if lane not in remote and ledger.get('initial_lines',{}).get(name)==sha: continue
         base=remote.get(lane,remote['master'])
         sources=[sha]
         if lane=='develop':
@@ -355,7 +353,11 @@ def process_jobs(mode,armed):
                 notice('format:'+key,f'미지원 태그 {job.upstream_tag}: {job.lane} 준비만 가능하며 OTA는 게시하지 않습니다.')
             pins=ledger.setdefault('candidates',{})
             saved=pins.get(job.release_id) if rel else None
-            if saved: job=dataclasses.replace(job,lane=saved['job']['lane'])
+            if saved:
+                saved_lane=saved['job']['lane']
+                if job.kind=='rc' and saved_lane!=job.lane and not saved_lane.startswith(job.lane+'-rc-'):
+                    raise ValueError('old RC pin targets a non-RC branch; no push or publication')
+                job=dataclasses.replace(job,lane=saved_lane)
             elif rel and job.lane in remote and not compatible(remote[job.lane],job.source,branches):
                 job=dataclasses.replace(job,lane=f'{job.lane}-{job.kind}-{job.source[:12]}')
             if rel and mode=='live' and not saved and any(
@@ -416,7 +418,9 @@ def process_jobs(mode,armed):
                 url=publish(REPO,sha,job.tag,job.upstream_tag,job.kind=='rc',islatest,assets,release_id=int(job.release_id))
                 if islatest and ancestor(remote['master'],sha): remote['master']=sha
                 fork_tags[job.tag]=sha
-            notice('done:'+key,f'Kimchi {job.lane} 검증·반영 완료: 공식 {job.source[:12]} → {sha[:12]}\n{url}\n{gate_report(job.kind,passed,report)}')
+            event=(f'공식 {job.upstream_tag} 공개 → Kimchi {"사전 릴리스" if job.kind=="rc" else "정식 릴리스"} {job.tag} 게시'
+                   if rel else f'Kimchi {job.lane} 코드 동기화')
+            notice('done:'+key,f'{event}: 공식 {job.source[:12]} → {sha[:12]}\n{url}\n{gate_report(job.kind,passed,report)}')
             recover(completed=True)
             ledger['results'][key]=sha; ledger['errors'].pop(key,None)
         except Exception as exc:
