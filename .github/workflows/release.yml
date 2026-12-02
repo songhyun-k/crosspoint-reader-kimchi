@@ -1,12 +1,7 @@
 name: Compile Release
 
-# Tagged builds produce artifacts; only an explicitly published Kimchi release gets OTA assets.
-
+# Tag creation is not a build request. The maintainer uploads and verifies its own drafts.
 on:
-  push:
-    tags:
-      - '*.*.*-kimchi.*'
-      - '!*-kimchi.*rc'  # RC assets are built by workflow_dispatch or an explicit prerelease.
   release:
     types: [published]
 
@@ -15,7 +10,10 @@ permissions:
 
 jobs:
   build-release:
-    if: contains(github.ref_name, '-kimchi.')
+    if: >-
+      github.repository == 'songhyun-k/crosspoint-reader-kimchi' &&
+      contains(github.event.release.tag_name, '-kimchi.') &&
+      !contains(github.event.release.body, '<!-- kimchi-maintainer-v1 -->')
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -51,7 +49,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
-          ref: ${{ github.ref_name }}
+          ref: ${{ github.sha }}
           submodules: recursive
 
       - name: Validate release version
@@ -61,7 +59,9 @@ jobs:
           version="${RELEASE_TAG#v}"
           configured_version="$(sed -n 's/^version = //p' platformio.ini | head -n1)"
           if [ "${{ github.event.release.prerelease }}" = "true" ]; then
-            test "$version" = "${configured_version}rc"
+            [[ "$version" == "${configured_version}rc"* ]]
+            number="${version#"${configured_version}rc"}"
+            [[ -z "$number" || "$number" =~ ^[1-9][0-9]*$ ]]
           else
             test "$version" = "$configured_version"
           fi
@@ -147,18 +147,6 @@ jobs:
           retention-days: 1
           compression-level: 0
 
-      - name: Keep tagged build diagnostics separate from OTA
-        if: github.event_name == 'push'
-        uses: actions/upload-artifact@v6
-        with:
-          name: debug-${{ matrix.device }}
-          path: |
-            .pio/build/${{ matrix.release_env }}/firmware.elf
-            .pio/build/${{ matrix.release_env }}/firmware.map
-            .pio/build/${{ matrix.release_env }}/bootloader.bin
-            .pio/build/${{ matrix.release_env }}/partitions.bin
-          include-hidden-files: true
-
   publish-release:
     if: github.event_name == 'release'
     needs: build-release
@@ -191,4 +179,4 @@ jobs:
           test "$(find dist -maxdepth 1 -type f -name 'firmware*.bin' | wc -l)" -eq 9
           test -s dist/LICENSE
           gh release upload "$RELEASE_TAG" dist/firmware*.bin dist/LICENSE \
-            --repo "$GITHUB_REPOSITORY" --clobber
+            --repo "$GITHUB_REPOSITORY"

@@ -1,0 +1,184 @@
+import json
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import watch as w
+from notify import deliver
+from publish import NAMES
+
+
+class WatchTests(unittest.TestCase):
+    def setUp(self):
+        tmp=tempfile.TemporaryDirectory(); self.addCleanup(tmp.cleanup)
+        self.home=Path(tmp.name).resolve(); self.state=self.home/'state'/'ledger.json'
+        for name,value in [('HOME',self.home),('STATE',self.state),('REPO',self.home/'repo')]:
+            p=patch.object(w,name,value); p.start(); self.addCleanup(p.stop)
+
+    def test_bootstrap_ignores_old_releases_but_not_missing_current_rc(self):
+        data=({'master':'s'}, {'master':'m'}, {'2.0.0':'s','2.1.0rc':'r'}, {},
+              [(10,'2.0.0',False,'2026-01'),(11,'2.1.0rc',True,'2026-02')], '2.0.0')
+        with patch.object(w,'refresh',return_value=data),patch.object(w,'tag_oids',return_value=data[2]),patch.object(w,'configured',return_value='2.0.0-kimchi.0'),patch.object(w,'ancestor',return_value=True),patch('builtins.print'):
+            w.process('init'); w.process('plan')
+        ledger=json.loads(self.state.read_text()); self.assertEqual(ledger['historical'],['10'])
+        jobs=list(w.release_jobs(data[4],data[2],data[2],ledger)); self.assertEqual([(j.lane,j.tag) for j in jobs],[('sync/upstream-2.1.0','2.1.0-kimchi.0rc')]); self.assertFalse(ledger['results'])
+
+    def test_moved_tag_does_not_suppress_other_lane_or_republish(self):
+        tags={'2.1.0rc':'original','v2.2.0-rc-2':'new'}
+        ledger={'historical':['8'],'tags':tags,'tag_oids':tags}
+        releases=[(8,'2.1.0rc',True,'a'),(9,'v2.2.0-rc-2',True,'b')]
+        jobs=list(w.release_jobs(releases,tags,{**tags,'2.1.0rc':'new annotation, same commit'},ledger))
+        self.assertEqual([j.tag for j in jobs],['2.2.0-kimchi.0rc2']); self.assertEqual(len(list((self.home/'outbox').iterdir())),1)
+
+    def test_old_ledger_pins_pre_fetch_annotation_without_baselining_missed_release(self):
+        tags={'2.0.0':'s','1.9.1':'u'}; releases=[(1,'2.0.0',False,'a'),(2,'1.9.1',False,'b')]
+        w.write_json(self.state,{'historical':['1'],'tags':{'2.0.0':'s'},'observed':{},'errors':{},'results':{}})
+        self.stub('tag_oids',side_effect=[{'2.0.0':'old'},{**tags,'2.0.0':'new'}])
+        self.stub('refresh',side_effect=[w.InfrastructureError('interrupted'),({}, {}, tags, {}, releases,'2.0.0')])
+        with self.assertRaises(w.InfrastructureError): w.process('plan')
+        with patch('builtins.print') as log: w.process('plan')
+        ledger=json.loads(self.state.read_text()); self.assertEqual(ledger['tag_oids']['2.0.0'],'old')
+        self.assertEqual(ledger['historical'],['1']); self.assertIn('1.9.1',log.call_args.args[0])
+        self.assertEqual(len(list((self.home/'outbox').iterdir())),1)
+
+    def test_release_and_branch_same_sha_are_independent_events(self):
+        tags={'2.1.0rc':'s','2.1.0':'s'}
+        jobs=list(w.release_jobs([(12,'2.1.0rc',True,'a'),(13,'2.1.0',False,'b')],tags,tags,
+                                 {'historical':[],'tags':tags,'tag_oids':tags}))
+        self.assertEqual({(j.kind,j.tag) for j in jobs},{('rc','2.1.0-kimchi.0rc'),('stable','2.1.0-kimchi.0')})
+
+    def test_maintenance_patch_never_bases_on_newer_master(self):
+        job=w.Job('sync/upstream-2.1.1','u','stable','2.1.1-kimchi.0')
+        with patch.object(w,'configured',return_value='3.0.0-kimchi.0'),patch.object(w,'git',return_value='b'),patch.object(w,'ancestor',return_value=True):
+            self.assertEqual(w.verified_base(job,{'develop':'d'},{'master':'m'},{'2.1.0-kimchi.0':'old','3.0.0-kimchi.0':'m'}),'old')
+            with self.assertRaises(ValueError): w.verified_base(job,{'develop':'d'},{'master':'m'},{})
+
+    def stub(self,name,**kwargs):
+        p=patch.object(w,name,**kwargs); self.addCleanup(p.stop); return p.start()
+
+    def worker(self):
+        remote={'master':'m'}; tags={'2.1.0rc':'u1','2.1.0rc2':'u2'}
+        data=({'master':'bad-version'},remote,tags,{},[(1,'2.1.0rc',True,'a'),(2,'2.1.0rc2',True,'b')],'2.0.0')
+        self.stub('refresh',return_value=data); self.stub('tag_oids',return_value=tags)
+        self.stub('recover'); self.stub('check_checkout'); self.stub('git',return_value='')
+        self.stub('branch_version',side_effect=ValueError('unsupported branch version'))
+        self.stub('verified_base',side_effect=lambda j,b,r,t:r.get(j.lane,'m'))
+        self.stub('ancestor',side_effect=lambda a,b:a==b or (a,b) in
+                  [('m','c1'),('u1','c1'),('c1','c2'),('u2','c2')])
+        def merge(repo,lane,base,source,overlay,gate,repair,*,push):
+            self.assertFalse(push); sha={'u1':'c1','u2':'c2'}[source]; gate(repo,sha); return sha,'병합 근거'
+        self.merges=self.stub('integrate',side_effect=merge)
+        def verify(repo,sha,kind,version,directory):
+            directory.mkdir(parents=True)
+            for name in NAMES: (directory/name).write_bytes((sha+name).encode())
+        self.check=self.stub('verify',side_effect=verify)
+        self.push=self.stub('_publish'); self.release=self.stub('publish',return_value='fork URL')
+        w.write_json(self.state,{'tags':{},'observed':{},'errors':{},'historical':[],'results':{}})
+        return remote
+
+    def test_interrupted_release_reuses_pin_after_rc2_and_bad_branch(self):
+        remote=self.worker(); (self.state.parent/'live').touch()
+        def check_pin(repo,lane,base,sha):
+            rid={'c1':'1','c2':'2'}[sha]; pin=json.loads(self.state.read_text())['candidates'][rid]
+            self.assertEqual((pin['sha'],pin['base'],pin['report']),(sha,base,'병합 근거'))
+            self.assertEqual(pin['assets'],w.artifact_hashes(self.home/'artifacts'/sha/'rc'))
+        self.push.side_effect=check_pin
+        self.release.side_effect=[RuntimeError('upload interrupted'),'RC2 URL','RC1 URL']
+        with patch.object(w.time,'time',return_value=1): w.process('work')
+        self.assertEqual(remote['sync/upstream-2.1.0'],'c2')
+        errors=json.loads(self.state.read_text())['errors']
+        self.assertTrue(any('bad-version' in key for key in errors))
+        first=self.release.call_args_list[0]; self.assertEqual(first.kwargs,{'release_id':1})
+        # Fail closed even if the per-SHA sidecar and directory were both replaced.
+        assets=first.args[-1]; file=assets/'LICENSE'; original=file.read_bytes(); file.write_text('replacement')
+        w.write_json(assets.with_suffix('.json'),w.artifact_hashes(assets))
+        with patch.object(w.time,'time',return_value=30000): w.process('work')
+        self.assertEqual(self.release.call_count,2)
+        file.write_bytes(original)
+        with patch.object(w.time,'time',return_value=60000): w.process('work')
+        self.assertEqual(self.release.call_args,first); self.assertEqual(self.push.call_count,2)
+        self.assertEqual(self.merges.call_count,2); self.assertEqual(self.check.call_count,2)
+        self.assertEqual(remote['sync/upstream-2.1.0'],'c2')
+
+    def test_arm_requires_new_full_gate_then_waits_until_next_invocation(self):
+        self.worker(); arm=self.state.parent/'arm-on-pass'; live=self.state.parent/'live'; arm.touch()
+        cached=self.home/'artifacts/c1/rc'; verify=self.check.side_effect
+        verify(w.REPO,'c1','rc','2.1.0-kimchi.0',cached); w.write_json(cached.with_suffix('.json'),w.artifact_hashes(cached))
+        self.check.side_effect=w.InfrastructureError('offline')
+        with patch.object(w.time,'time',return_value=1): w.process('work'); w.process('work')
+        self.assertEqual(self.check.call_count,1); self.assertFalse(live.exists()); self.assertTrue(arm.exists())
+        with patch.object(w.time,'time',return_value=602): w.process('work')
+        notices=list((self.home/'outbox').iterdir()); self.assertEqual(len(notices),1)
+        self.check.side_effect=verify
+        with patch.object(w.time,'time',return_value=1203),patch('builtins.print'): w.process('work')
+        self.assertTrue(live.exists()); self.assertFalse(arm.exists()); self.push.assert_not_called(); self.release.assert_not_called()
+        self.assertEqual(self.check.call_args.args[2],'rc'); self.assertNotEqual(self.check.call_args.args[-1],cached)
+        self.assertIn('실기 검사: 미실시',notices[0].read_text())
+        self.assertEqual(json.loads(self.state.read_text())['candidates']['1']['sha'],'c1')
+        with patch.object(w.time,'time',return_value=1805): w.process('work')
+        self.assertEqual(self.release.call_args_list[0].args[1],'c1')
+        self.assertEqual(self.check.call_args_list[-1].args[1],'c2')  # only RC2 needed another build
+
+    def test_failed_first_branch_push_does_not_orphan_earlier_rc(self):
+        self.worker(); (self.state.parent/'live').touch()
+        self.push.side_effect=w.InfrastructureError('push interrupted')
+        with patch.object(w.time,'time',return_value=1): w.process('work')
+        self.assertEqual(self.check.call_count,1); self.release.assert_not_called()
+        self.push.side_effect=None
+        with patch.object(w.time,'time',return_value=800): w.process('work')
+        self.assertEqual([c.args[1] for c in self.release.call_args_list],['c1','c2'])
+
+    def test_crash_between_pin_and_arming_does_not_rebuild(self):
+        self.worker(); arm=self.state.parent/'arm-on-pass'; live=self.state.parent/'live'; arm.touch()
+        original=Path.replace
+        def interrupt(path,target):
+            if path==arm: raise KeyboardInterrupt
+            return original(path,target)
+        with patch.object(Path,'replace',interrupt), patch('builtins.print'), self.assertRaises(KeyboardInterrupt): w.process('work')
+        self.assertTrue(arm.exists()); self.assertFalse(live.exists()); self.assertEqual(self.check.call_count,1)
+        self.stub('obj',return_value='c1')
+        w.process('work')
+        self.assertTrue(live.exists()); self.assertFalse(arm.exists()); self.assertEqual(self.check.call_count,1)
+        self.push.assert_not_called(); self.release.assert_not_called()
+
+    def test_latest_stable_merges_compatible_master_locally_before_gate(self):
+        job=w.Job('sync/upstream-2.1.0','official','stable','2.1.0-kimchi.0')
+        anc=self.stub('ancestor',side_effect=lambda a,b:b=='final')
+        compat=self.stub('compatible',return_value=False)
+        def merge(repo,lane,base,source,overlay,gate,repair,*,push):
+            self.assertFalse(push); sha='local' if source=='master' else 'final'; gate(repo,sha); return sha,source
+        merges=self.stub('integrate',side_effect=merge); check=self.stub('verify'); self.stub('artifact_hashes',return_value={})
+        with self.assertRaisesRegex(ValueError,'incompatible'): w.candidate(job,'lane','master',True,{},False)
+        merges.assert_not_called(); compat.return_value=True
+        self.assertEqual(w.candidate(job,'lane','master',True,{},False),('final','master\nofficial'))
+        self.assertEqual([c.args[2:4] for c in merges.call_args_list],[('lane','master'),('local','official')])
+        self.assertEqual([c.args for c in anc.call_args_list[-3:]],[('lane','final'),('official','final'),('master','final')])
+        check.assert_called_once()
+
+    def test_recover_empty_merge_and_sdk_pin_only_with_active_record(self):
+        def git(repo,*args):
+            return subprocess.check_output(['git','-c','user.name=fixture','-c','user.email=f@localhost','-c','commit.gpgsign=false',
+                        '-c','core.hooksPath=/dev/null','-C',repo,*args],text=True,stderr=subprocess.PIPE).strip()
+        sdk=self.home/'dep'; sdk.mkdir(); git(sdk,'init'); f=sdk/'f'; f.write_text('a'); git(sdk,'add','f'); git(sdk,'commit','-m','a')
+        first=git(sdk,'rev-parse','HEAD'); f.write_text('b'); git(sdk,'commit','-am','b')
+        repo=w.REPO; repo.mkdir(); git(repo,'init'); git(repo,'-c','protocol.file.allow=always','submodule','add',str(sdk),'sdk')
+        git(repo,'commit','-m','pin'); git(repo/'sdk','checkout','--detach',first)
+        merge=repo/'.git/MERGE_HEAD'; merge.touch(); (repo/'notes').write_text('recover me')
+        w.recover(); self.assertTrue(merge.exists()); self.assertTrue((repo/'notes').exists())
+        active=self.state.parent/'active.json'; w.write_json(active,{'key':'job'}); w.recover()
+        self.assertFalse(active.exists()); self.assertFalse(merge.exists()); self.assertEqual(git(repo,'status','--porcelain'),'')
+        self.assertEqual(git(repo,'show','stash^3:notes'),'recover me')
+        self.assertIn(first,git(repo/'sdk','for-each-ref','--format=%(objectname)','refs/kimchi-recovery/'))
+        # A merge with no tracked or untracked changes still needs recovery.
+        merge.touch(); w.write_json(active,{'key':'job'}); w.recover(); self.assertFalse(merge.exists())
+
+    def test_no_dm_target_never_guesses_a_recipient(self):
+        w.notice('e','message'); w.notice('e','message'); deliver(self.home)
+        self.assertEqual(len(list((self.home/'outbox').iterdir())),1)
+        (self.home/'dm-target').write_text('slack:C0123')
+        with self.assertRaises(ValueError): deliver(self.home)
+
+
+if __name__=='__main__': unittest.main()
