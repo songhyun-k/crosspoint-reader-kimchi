@@ -76,5 +76,5 @@ The script reads the installed dependency notices and writes one release `LICENS
 It does not download packages or create another source archive.
 
 For the final release, the workflow attaches the license file beside the firmware files.
-For a release candidate, each artifact includes its own copy.
+Manual release candidate builds include the firmware and its LICENSE in one ZIP per device.
 The web footer links to the releases where the firmware notices are distributed.

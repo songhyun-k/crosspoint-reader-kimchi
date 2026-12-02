@@ -270,8 +270,12 @@ TEST_F(SyntheticBoldTest, SdGlyphFallbackUsesItsOwnRealBoldFaceForMetricsAndInk)
   storage_test::files["font"] = cpfont(1);
   SdCardFont sd;
   ASSERT_TRUE(sd.load("font"));
-  const EpdUnicodeInterval intervals[] = {{'D', 'D', 1}};
-  auto d = data();
+  const EpdUnicodeInterval intervals[] = {{'D', 'D', 0}};
+  const EpdBuiltinGlyph compact[] = {{3, 2, 56, 0, 2, 0}};
+  const uint8_t bitmap[] = {0xBC};  // 101, 111: not a solid rectangle
+  auto d = withBuiltinGlyphs(data(), compact);
+  d.bitmap = bitmap;
+  d.glyph = nullptr;
   d.intervals = intervals;
   d.intervalCount = 1;
   EpdFont boldFallback(&d);
@@ -290,7 +294,7 @@ TEST_F(SyntheticBoldTest, SdGlyphFallbackUsesItsOwnRealBoldFaceForMetricsAndInk)
   renderer.drawText(100, 10, 10, "AD?A", true, B);
   for (int x = 9; x < 25; ++x) {
     EXPECT_EQ(!pixel(panel, renderer.getOrientation(), x, 12),
-              (x >= 10 && x < 14) || (x >= 15 && x < 18) || (x >= 19 && x < 23));
+              (x >= 10 && x < 14) || (x == 15 || x == 17) || (x >= 19 && x < 23));
   }
   int32_t advance;
   int top;
@@ -474,9 +478,10 @@ TEST_F(SyntheticBoldTest, PrewarmScopeReusesKoreanBitmapsAcrossStylesAndScopes) 
     scope.endScanAndPrewarm();
     EXPECT_GT(decompressor.getStats().pageBufferBytes, 0u);
   }
-  const auto* glyph = body.getGlyph(0xD55C);
+  EpdGlyph scratch;
+  uint32_t index;
+  const auto* glyph = body.getGlyph(0xD55C, scratch, &index);
   ASSERT_NE(glyph, nullptr);
-  const auto index = static_cast<uint32_t>(glyph - body.data->glyph);
   const auto* bitmap = decompressor.getBitmap(body.data, glyph, index);
   ASSERT_NE(bitmap, nullptr);
   for (const char* text : {"한글 본문", "한글"}) {

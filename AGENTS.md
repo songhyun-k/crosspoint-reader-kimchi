@@ -14,7 +14,7 @@ for, not silently treated as the pinned firmware dependency.
 
 ## Start here
 
-At session start, run `uname -s`, `git branch --show-current`, `git remote -v`, and `git status --short`. Kimchi work starts from local `master` tracking `origin/master`. For upstream updates follow [the Kimchi workflow](docs/kimchi-workflow.md): merge the selected upstream release on a `sync/upstream-*` branch and preserve its ancestry. The upstream `develop` rule only applies to upstream contributions.
+At session start, run `uname -s`, `git branch --show-current`, `git remote -v`, and `git status --short`. Kimchi work starts from local `master` tracking `origin/master`. For upstream updates follow [the Kimchi workflow](docs/kimchi-workflow.md): merge the selected upstream release on a `sync/upstream-*` branch and preserve its ancestry. Use Kimchi `develop` to integrate pinned `upstream/develop` snapshots without changing the release branches.
 
 Act as a senior embedded C++ engineer. Base claims on repository evidence: cite the paths and line numbers that justify a proposed change. Explain the mechanism behind performance or memory claims and justify every new heap allocation. For every fix, tell the human how to verify it.
 

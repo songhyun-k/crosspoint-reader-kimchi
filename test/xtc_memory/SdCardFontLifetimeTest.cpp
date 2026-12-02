@@ -95,7 +95,8 @@ TEST_F(SdCardFontLifetimeTest, ReleaseClearsBothPublishedViewsAndPreservesCovera
   EXPECT_FALSE(epd->hasCodepoint('z'));
   // Do not dereference a dangling table in the pre-fix red test.
   if (stub->ligaturePairs == nullptr) EXPECT_EQ(epd->getLigature('f', 'i'), 0u);
-  ASSERT_NE(epd->getGlyph('f'), nullptr);  // on-demand miss callback still works
+  EpdGlyph scratch;
+  ASSERT_NE(epd->getGlyph('f', scratch), nullptr);  // on-demand miss callback still works
 }
 
 TEST_F(SdCardFontLifetimeTest, AdvanceTableStillMeasuresLoadedLigaturesAndKerning) {

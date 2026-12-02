@@ -6,10 +6,10 @@ All POD fields are written in the ESP32 little-endian representation used by
 
 ## `book.bin`
 
-### Version 12 (Kimchi)
+### Version 13 (Kimchi)
 
 `book.bin` stores EPUB metadata plus lookup tables for spine and TOC entries.
-The layout is unchanged. Kimchi v12 rebuilds older metadata so the 2.0 author parser and GIF guide-cover lookup also apply to previously opened books. This does not erase reading progress.
+The layout is unchanged. Kimchi v13 rebuilds cached TOC titles without soft hyphens. Previously opened books keep their reading progress. Version 12 refreshed author names and GIF guide covers.
 Version 11 preserved the version 10 layout and rebuilt metadata whose resource
 paths were cached with unnormalised current-directory (`.`) components.
 
@@ -20,7 +20,7 @@ import std.mem;
 import std.string;
 import std.core;
 
-#define EXPECTED_VERSION 12
+#define EXPECTED_VERSION 13
 #define MAX_STRING_LENGTH 65535
 
 struct String {

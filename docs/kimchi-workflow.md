@@ -13,9 +13,9 @@
 
 실행 전 `git remote -v`, 현재 브랜치, HEAD, 작업 트리 상태를 확인한다. 원격 이름이 달라도 실제 URL의 역할로 판단한다. `fork` 원격을 임의로 만들지 않는다. 다른 CrossPoint/KO clone의 파일은 참고만 하고 Kimchi 작업을 그곳에 적용하지 않는다.
 
-## 2. 장기 브랜치는 `master` 하나
+## 2. `master`와 `develop`
 
-Kimchi `master`는 upstream 복사본이 아니라 **Kimchi 기능·최적화와 수용한 upstream 이력이 함께 쌓이는 통합 브랜치**다. 별도 장기 `develop`이나 영구 최적화 통합 브랜치는 만들지 않는다.
+Kimchi `master`는 upstream 복사본이 아니라 **Kimchi 기능·최적화와 수용한 upstream 이력이 함께 쌓이는 통합 브랜치**다. `develop`은 Kimchi 기능을 유지한 채 `upstream/develop`의 선택한 커밋을 merge하는 개발 브랜치다. 공식 미러가 아니며 `master`에 통째로 넣지 않는다. 릴리스는 아래 태그 동기화 절차를 따른다.
 
 로컬 `master`의 tracking은 `origin/master`로 둔다. `upstream/master`를 tracking하거나 `git pull upstream`으로 자체 변경의 기준을 바꾸지 않는다. 로컬 통합 후 push 전에는 로컬 `master`가 `origin/master`보다 앞서는 것이 정상이다. 다음 작업은 이때의 로컬 `master` HEAD에서 시작하며, 오래된 `origin/master`로 되돌아가지 않는다.
 
@@ -67,11 +67,11 @@ Kimchi master → sync/upstream-<버전 또는 SHA>
 
 ## 7. 다음 세션에 전달할 정보
 
-통합 후 `git rev-parse master`로 실제 HEAD를 확인하고 다음 정보를 전달한다.
+통합한 브랜치에서 `git branch --show-current`와 `git rev-parse HEAD`로 대상 브랜치와 커밋을 확인하고 다음 정보를 전달한다.
 
 ```text
 대상 저장소: Kimchi clone의 실제 경로
-기준 브랜치: 로컬 master
+기준 브랜치: 실제 통합한 로컬 브랜치
 기준 SHA: 직전 작업과 운영 지침이 통합된 커밋
 직전 변경: 이슈·커밋·검증 결과와 남은 사용자 확인
 이번 범위: 담당 이슈 하나

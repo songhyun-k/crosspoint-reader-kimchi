@@ -1,6 +1,6 @@
 # Development Workflow
 
-This page describes contributions to the upstream CrossPoint repository. For Kimchi's own features, optimizations, and upstream synchronization, follow [Kimchi repository workflow](../kimchi-workflow.md): branch from and integrate into Kimchi `master`. The `develop` references below are not the Kimchi base. Confirm upstream's current contribution rules when actually submitting there.
+This page describes contributions to the upstream CrossPoint repository; `develop` below means upstream's branch. For work on the Kimchi fork, including its own `develop` branch, follow the [Kimchi repository workflow](../kimchi-workflow.md).
 
 ## 1) Fork and create a focused branch
 

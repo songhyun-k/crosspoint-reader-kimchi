@@ -286,7 +286,9 @@ TEST(XtcGrayscaleAllocationTest, ReleasesTheRealFontCacheOnlyOnFailureAndRetries
   ASSERT_TRUE(decompressor.init());
   caches.setFontDecompressor(&decompressor);
   const EpdFont font(&kimchi_batang_14_regular);
-  const EpdGlyph* glyph = font.getGlyph(0xD55C);
+  EpdGlyph scratch;
+  uint32_t index;
+  const EpdGlyph* glyph = font.getGlyph(0xD55C, scratch, &index);
   ASSERT_NE(glyph, nullptr);
   for (unsigned failures = 0; failures <= 2; ++failures) {
     ASSERT_EQ(decompressor.prewarmCache(font.data, "한"), 0);
@@ -299,7 +301,7 @@ TEST(XtcGrayscaleAllocationTest, ReleasesTheRealFontCacheOnlyOnFailureAndRetries
     EXPECT_EQ(bytes != nullptr, failures < 2);
     EXPECT_EQ(allocation_test::attempts, failures == 0 ? 1u : 2u);
     EXPECT_EQ(allocation_test::largest, 96000u);
-    ASSERT_NE(decompressor.getBitmap(font.data, glyph, glyph - font.data->glyph), nullptr);
+    ASSERT_NE(decompressor.getBitmap(font.data, glyph, index), nullptr);
     EXPECT_EQ(decompressor.getStats().cacheHits, failures == 0 ? 1u : 0u);
     EXPECT_EQ(decompressor.getStats().cacheMisses, failures == 0 ? 0u : 1u);
   }

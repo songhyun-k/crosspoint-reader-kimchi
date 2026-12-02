@@ -1,6 +1,6 @@
 # CrossPoint Reader Kimchi
 
-이 브랜치는 Kimchi `2.0.0-kimchi.0`에 공식 [2.1.0rc](https://github.com/crosspoint-reader/crosspoint-reader/releases/tag/2.1.0rc)를 병합한 개발용입니다. Kimchi 2.1 정식 릴리스나 OTA 배포가 아닙니다. 기기 평가에는 `CROSSPOINT_RC_HASH`를 지정한 RC 빌드 프로필(예: `gh_release_rc`, `onepage-gh_release_rc`)을 사용하세요. `gh_release`는 같은 버전의 정식 OTA를 다시 제안하지 않으므로 이 브랜치에서는 크기·컴파일 검증에만 사용합니다.
+`develop`은 공식 [개발 브랜치](https://github.com/crosspoint-reader/crosspoint-reader/tree/develop)의 변경을 Kimchi 기능과 함께 검증하는 브랜치입니다. 공식 릴리스 태그를 따라가는 `sync/upstream-*`와 별개입니다. Kimchi 2.1 정식 릴리스나 OTA 배포가 아닙니다. 기기 평가에는 `CROSSPOINT_RC_HASH`를 지정한 RC 빌드 프로필(예: `gh_release_rc`, `onepage-gh_release_rc`)을 사용하세요. `gh_release`는 같은 버전의 정식 OTA를 다시 제안하지 않으므로 이 브랜치에서는 크기·컴파일 검증에만 사용합니다.
 
 - 한국어·영어 UI, 기본 한국어와 QWERTY 입력.
 - 내장 Pretendard 기반 10pt UI(한글 2,350자)와 KoPub Batang 기반 14pt 본문(한글 11,172자·한자 4,620자). SD 폰트 설치 없이 한글을 읽을 수 있습니다.
@@ -30,7 +30,7 @@ Kimchi 설치 후 OTA는 이 저장소의 최신 펌웨어를 조회합니다. �
 
 현재 배포는 자동 테스트·빌드 검증 기준이며, 실기기 화면·설치 검증을 완료했다는 의미는 아닙니다.
 
-자체 기능·최적화는 Kimchi `master`에서 작업 브랜치를 만들고 검증 후 다시 통합합니다. upstream 업데이트는 별도 동기화 브랜치에서 merge합니다. 원격 역할·검증·승인·후속 작업의 기준은 [Kimchi 저장소·브랜치 운영](docs/kimchi-workflow.md)을 따릅니다. 아래 원본 문서의 `develop` 기여 규칙은 Kimchi 자체 개발 기준이 아닙니다.
+자체 기능·최적화는 Kimchi `master`에서 작업 브랜치를 만들고 검증 후 다시 통합합니다. 정식판에 넣을 upstream 업데이트는 별도 동기화 브랜치에서 merge합니다. 원격 역할·검증·승인·후속 작업의 기준은 [Kimchi 저장소·브랜치 운영](docs/kimchi-workflow.md)을 따릅니다. 아래 원본 문서의 `develop` 기여 규칙은 Kimchi 자체 개발 기준이 아닙니다.
 
 ## Upstream CrossPoint Reader
 
@@ -42,6 +42,7 @@ CrossPoint is open-source e-reader firmware - community-built, fully hackable, f
 
 - **ESP32C3-based** Xteink X4 and X3.
 - **ESP32S3-based** Xteink X4Pro and X4Classic, Seeed reTerminal Sticky, M5PaperMono, Metalio E-Ink 4, EEGOREAD A4 and Boox Picco.
+- **ESP32C61-based** OnePage Reader
 
 Check [our Devices page](https://crosspointreader.com/devices) for the full list.
 

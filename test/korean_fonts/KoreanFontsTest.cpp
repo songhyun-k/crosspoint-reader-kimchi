@@ -59,7 +59,8 @@ TEST(KoreanFontsTest, EveryGroupDecodesWithTheActualFirmwareInflater) {
       const auto& group = data->groups[groupId];
       ASSERT_LE(group.uncompressedSize, 8192u);
       for (uint32_t i = group.firstGlyphIndex; i < group.firstGlyphIndex + group.glyphCount; ++i) {
-        const auto* glyph = &data->glyph[i];
+        EpdGlyph scratch;
+        const auto* glyph = &data->glyphAt(i, scratch);
         if (glyph->dataLength == 0) continue;
         ASSERT_NE(decompressor.getBitmap(data, glyph, i), nullptr) << groupId << ":" << i;
       }
@@ -70,9 +71,10 @@ TEST(KoreanFontsTest, EveryGroupDecodesWithTheActualFirmwareInflater) {
 TEST(KoreanFontsTest, PrewarmAndCacheReleaseReproduceTheSamePackedRaster) {
   const EpdFont font(&kimchi_batang_14_regular);
   FontDecompressor decompressor;
-  const auto* glyph = font.getGlyph(0xD55C);
+  EpdGlyph scratch;
+  uint32_t index;
+  const auto* glyph = font.getGlyph(0xD55C, scratch, &index);
   ASSERT_NE(glyph, nullptr);
-  const auto index = static_cast<uint32_t>(glyph - font.data->glyph);
   const auto* bitmap = decompressor.getBitmap(font.data, glyph, index);
   ASSERT_NE(bitmap, nullptr);
   const std::vector<uint8_t> reference(bitmap, bitmap + glyph->dataLength);
@@ -120,7 +122,8 @@ TEST(KoreanFontsTest, LocallyGeneratedCpfontsLoadWithTheUnchangedV4Reader) {
     EXPECT_EQ(coverage(*font, 0xAC00, 0xD7A3), 11172u);
     EXPECT_EQ(coverage(*font, 0x4E00, 0x9FFF), 4620u);
     ASSERT_EQ(sd.prewarm("한글 漢字 Hello 0123", 1), 0);
-    ASSERT_NE(font->getGlyph(0xD55C), nullptr);
+    EpdGlyph scratch;
+    ASSERT_NE(font->getGlyph(0xD55C, scratch), nullptr);
     sd.releaseResidentCaches();
     ASSERT_EQ(sd.prewarm("한글", 1), 0);
   }
