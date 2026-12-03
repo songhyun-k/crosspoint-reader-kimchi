@@ -30,7 +30,10 @@ with tempfile.TemporaryDirectory() as directory:
     stub("components/OptionPopup.h", "")
     stub("components/UITheme.h", "namespace UITheme { inline bool supportsCoverGrid() { return false; } }")
     stub("HalClock.h", "inline struct { bool isAvailable() const { return false; } } halClock;")
-    stub("HalFrontlight.h", "inline struct { bool present() const { return false; } } Frontlight;")
+    stub("HalFrontlight.h", """inline struct {
+        bool present() const { return false; }
+        bool hasColorTemperature() const { return false; }
+    } Frontlight;""")
     stub("HalTiltSensor.h", "inline struct { bool isAvailable() const { return false; } } halTiltSensor;")
     stub("HalGPIO.h", "inline struct { bool hasToggleSwitch() const { return false; } } gpio;")
     stub("BoardConfig.h", """namespace BoardConfig {

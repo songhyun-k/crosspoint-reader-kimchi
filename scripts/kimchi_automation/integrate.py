@@ -162,8 +162,7 @@ def integrate(repo: Path, branch, base, source, prepare, verify, repair, *, push
             except InfrastructureError:
                 raise
             except (RuntimeError, ValueError, AssertionError, subprocess.CalledProcessError) as again:
-                fingerprint = lambda e: re.sub(r'kimchi-verify-[\w.-]+|0x[0-9a-fA-F]+|\b\d+\.\d+s\b', '?', str(e).split('\n')[0])
-                if type(again) is not type(exc) or fingerprint(again) != fingerprint(exc):
+                if type(again) is not type(exc) or getattr(again, 'signature', again.args) != getattr(exc, 'signature', exc.args):
                     raise InfrastructureError('different verification failures on identical SHA; no model repair') from again
             else:
                 break
@@ -171,7 +170,7 @@ def integrate(repo: Path, branch, base, source, prepare, verify, repair, *, push
             if _out(repo, "rev-parse", "HEAD") != sha:
                 raise ValueError("verifier moved HEAD")
             # Existing Kimchi callers named by a compiler diagnostic are valid repair scope too.
-            for path in re.findall(r'((?:src|lib|test)/[\w./-]+\.(?:cpp|cc|hpp|h|py)):\d+', reason):
+            for path in re.findall(r'((?:src|lib|test)/[\w./-]+\.(?:cpp|cc|hpp|h|py))(?::\d+|", line \d+)', reason):
                 if ".." not in Path(path).parts and _paths(repo,"ls-files","-z","--",path):
                     merge_paths.add(path)
             fix(merge_paths, reason)

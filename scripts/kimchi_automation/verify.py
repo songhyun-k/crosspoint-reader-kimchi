@@ -139,6 +139,62 @@ INFRA = re.compile(r'Could NOT find (?:ZLIB|EXPAT|Python3)|No CMAKE_(?:C|CXX)_CO
                    r'No such file or directory: [^\n]*(?:/toolchain-|/packages/|/penv/|/libdeps/)', re.I)
 
 
+class CommandFailure(RuntimeError):
+    """Keep evidence for the repair prompt separate from the retry comparison key."""
+    def __init__(self, message, signature):
+        super().__init__(message)
+        self.signature = signature
+
+
+def command_failure(cmd, code, output, repo, tmp, logs):
+    message = f'{" ".join(map(str, cmd))} failed ({code}); see {logs}/verify.log'
+    if code < 0 or INFRA.search(output):
+        unavailable(message + '\n' + output[-2000:])
+
+    def normalize(text):
+        text = str(text).replace(str(logs) + '/', '$logs/').replace(str(tmp) + '/', '$tmp/').replace(str(repo) + '/', '')
+        # Python fixtures can create additional TemporaryDirectories inside this run's TMPDIR.
+        return re.sub(r'(?<=\$tmp/)(?:tmp[a-z0-9_]{8}/)+', '', text)
+
+    def diagnoses(text):
+        reasons = {line.strip() for line in text.splitlines()
+                   if re.search(r'\berror:|^AssertionError:|^E\s+assert ', line)}
+        # GoogleTest reports the assertion site and its details as one block.
+        reasons.update(re.findall(r'(?m)^.*:\d+: Failure[^\n]*(?:\n(?!\s*$|\[|.*:\d+: Failure).+)*', text))
+        if reasons:
+            reasons.update(re.findall(r'(?m)^(?:FAIL|ERROR): [^\n]+', text))
+            reasons.update(re.findall(r'(?m)^not ok \d+ - ([^\n]+)', text))
+        return tuple(sorted({normalize(reason) for reason in reasons}))
+
+    causes = []
+    evidence = []
+    if cmd[0] == 'ctest' and '--output-junit' in cmd:
+        try:
+            cases = ET.parse(cmd[cmd.index('--output-junit') + 1]).iter('testcase')
+        except (OSError, ET.ParseError):
+            unavailable(message + ': no readable CTest failure report')
+        for case in cases:
+            if case.find('failure') is None and case.find('error') is None:
+                continue
+            detail = '\n'.join(case.findtext(tag, '') for tag in ('system-out','system-err','failure','error'))
+            reasons = diagnoses(detail)
+            if not case.get('name') or not reasons:
+                unavailable(message + ': unidentified CTest failure: ' + str(case.get('name')) + '\n' + detail[-2000:])
+            causes.append((case.get('name'), reasons))
+            evidence.extend(line.strip() for line in detail.splitlines() if 'File "' in line and '/test/' in line)
+    else:
+        reasons = diagnoses(output)
+        if reasons:
+            causes.append(('', reasons))
+    if not causes:
+        unavailable(message + ': no identifiable diagnostic\n' + output[-2000:])
+    causes.sort()
+    signature = (tuple(normalize(s) for s in cmd), code, tuple(causes))
+    summary = '\n'.join(f'{case}: {reason}' for case, errors in causes for reason in errors)
+    return CommandFailure(message + '\n' + summary[:6000] + '\n' + '\n'.join(sorted(set(evidence)))[:1500]
+                          + '\n' + output[-2000:], signature)
+
+
 def build_sandbox(repo, core, fixtures):
     if sys.platform != 'darwin':
         unavailable('unattended candidate execution requires the Mac build sandbox')
@@ -201,14 +257,7 @@ def verify(repo: Path, sha: str, kind: str, version: str, out: Path) -> None:
         with (logs / 'verify.log').open('a') as f:
             print('$', *cmd, '\n', output, file=f)
         if proc.returncode and not (allow_nomatch and proc.returncode == 1):
-            diagnoses = sorted({re.sub(r'^.*?((?:src|lib|test)/)', r'\1', line.strip())[:300]
-                                for line in output.splitlines() if re.search(r'fatal error:|error:|\*\*\*Failed| - .*\(Failed\)|^(?:FAIL|ERROR): |^AssertionError:|^not ok ', line)})
-            command = ' '.join(str(s).replace(str(repo),'$repo') for s in cmd)
-            message = f'{command} failed ({proc.returncode}): {" / ".join(diagnoses[:4])}; see {logs}/verify.log\n{output[-2000:]}'
-            if not diagnoses: unavailable(message)  # unknown signature: do not let Pi edit on a flake
-            if proc.returncode < 0 or INFRA.search(output):
-                unavailable(message)
-            raise RuntimeError(message)
+            raise command_failure(cmd, proc.returncode, output, repo, Path(env['TMPDIR']), logs)
         return output if combined else proc.stdout
 
     def clean(*options):

@@ -6,9 +6,11 @@ import unittest
 import xml.etree.ElementTree as ET
 
 if __package__:
-    from .verify import REQUIRED, check_config, check_image, check_report, matrix, slot_limit
+    from .verify import REQUIRED, check_config, check_image, check_report, command_failure, matrix, slot_limit
+    from .integrate import InfrastructureError
 else:
-    from verify import REQUIRED, check_config, check_image, check_report, matrix, slot_limit
+    from verify import REQUIRED, check_config, check_image, check_report, command_failure, matrix, slot_limit
+    from integrate import InfrastructureError
 
 
 class VerificationTests(unittest.TestCase):
@@ -69,6 +71,44 @@ class VerificationTests(unittest.TestCase):
         ]:
             with self.subTest(ver=ver, result=result), self.assertRaises(ValueError):
                 check_image(raw, 'x4pro', ver, limit, result)
+
+    def test_failed_command_compares_diagnostics_not_execution_metadata(self):
+        with tempfile.TemporaryDirectory() as d:
+            repo=Path(d)
+            def failure(run, *, name='KimchiSettingsMigration', member='hasColorTemperature', header='SettingsList.h', extra=''):
+                tmp=repo/'.pio'/('tmp'+str(run)*8); logs=repo/'.pio'/f'kimchi-verify-{run}'; logs.mkdir(parents=True,exist_ok=True)
+                root=ET.Element('testsuite'); case=ET.SubElement(root,'testcase',name=name,time=str(run))
+                ET.SubElement(case,'failure',message='Failed')
+                src=tmp/('tmp'+str(9-run)*8)
+                diag=f"{src}/{header}:318:51: error: no member named '{member}' in '(unnamed struct at {src}/HalFrontlight.h:2:8)'"
+                output=f'{run}/1362 Test #{run+4}: {name} .....***Failed {run}.99 sec\n{diag}\n{extra}'
+                ET.SubElement(case,'system-out').text=diag+'\n'+extra
+                report=logs/'ctest.xml'; ET.ElementTree(root).write(report)
+                return command_failure(('ctest','--output-junit',str(report)),8,output,repo,tmp,logs)
+            first=failure(1); second=failure(2)
+            self.assertNotEqual(str(first),str(second)); self.assertEqual(first.signature,second.signature)
+            for change in (dict(name='OtherTest'),dict(member='present'),dict(header='Other.h')):
+                self.assertNotEqual(first.signature,failure(2,**change).signature)
+            many='\n'.join(f'src/meta.cpp:1: error: symbol {n}' for n in range(6))
+            self.assertNotEqual(failure(1,extra=many+'0').signature,failure(2,extra=many+'1').signature)
+
+    def test_different_assertions_in_the_same_suite_do_not_match(self):
+        root=Path('/repo')
+        def failure(text):
+            return command_failure(('cmake','--build','test'),1,text,root,root/'tmp',root/'logs').signature
+        self.assertNotEqual(failure('FAIL: test_a\nAssertionError: expected 0xff'),
+                            failure('FAIL: test_b\nAssertionError: expected 0xff'))
+        self.assertNotEqual(failure('test.cpp:42: Failure\nExpected: 0xff\n  Actual: 1'),
+                            failure('test.cpp:42: Failure\nExpected: 0xff\n  Actual: 2'))
+
+    def test_ctest_summary_without_a_root_cause_never_authorizes_repair(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d); report=root/'ctest.xml'
+            cmd=('ctest','--output-junit',str(report))
+            for xml in ('broken XML','<testsuite><testcase name="Case"><failure message="Failed"/></testcase></testsuite>'):
+                report.write_text(xml)
+                with self.assertRaises(InfrastructureError):
+                    command_failure(cmd,8,'1 - Case (Failed)',root,root/'tmp',root)
 
     def test_enabled_flags_not_comments_or_conflicting_overrides(self):
         version = '2.1.0-kimchi.0'

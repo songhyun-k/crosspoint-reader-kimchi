@@ -119,6 +119,22 @@ class IntegrationTests(unittest.TestCase):
             self.integrate()
         self.repair.assert_not_called()
 
+    def test_matching_diagnostic_key_allows_repair_despite_different_logs(self):
+        if __package__:
+            from .verify import CommandFailure
+        else:
+            from verify import CommandFailure
+        key=(('ctest',),8,(('Migration',('missing member',)),))
+        self.verify.side_effect=[CommandFailure('run in tmpA',key), CommandFailure('run in tmpB',key), None]
+        def fix(repo,paths,reason):
+            (repo / 'text').write_text('corrected'); return 'fixed'
+        self.repair.side_effect=fix
+        self.integrate(); self.repair.assert_called_once()
+        self.repair.reset_mock()
+        self.verify.side_effect=[CommandFailure('same displayed summary',key),CommandFailure('same displayed summary',('different cause',))]
+        with self.assertRaises(mod.InfrastructureError): self.integrate()
+        self.repair.assert_not_called()
+
     def test_infra_skips_repair(self):
         self.verify.side_effect = mod.InfrastructureError("offline")
         with self.assertRaises(mod.InfrastructureError):
