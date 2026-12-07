@@ -136,7 +136,8 @@ def integrate(repo: Path, branch, base, source, prepare, verify, repair, *, push
 
     changed = stage_overlay()
     if changed or merging:
-        _git(repo, "commit", "-m", f"chore: integrate pinned upstream into {branch}")
+        title = "sync(upstream): develop" if branch == "develop" else f"sync: {branch.removeprefix('sync/')}"
+        _git(repo, "commit", "-m", f"{title} @ {_out(repo, 'rev-parse', '--short=7', source)}")
     for attempt in range(2):
         sha = _out(repo, "rev-parse", "HEAD")
         parents = _out(repo, "show", "-s", "--format=%P", sha).split()

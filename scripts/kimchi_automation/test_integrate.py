@@ -54,6 +54,7 @@ class IntegrationTests(unittest.TestCase):
         self.prepare.side_effect = lambda r: (r / "version").write_text("2\n")
         sha, report = self.integrate()
         self.assertEqual(self.git("show", "-s", "--format=%P", sha), f"{self.base} {self.source}")
+        self.assertEqual(self.git("show", "-s", "--format=%s", sha), f"sync(upstream): develop @ {self.source[:7]}")
         self.assertEqual(self.git("show", sha + ":version"), "2")
         self.assertEqual(self.git("rev-parse", "develop"), self.base)
         self.assertEqual(report, "")
@@ -65,6 +66,7 @@ class IntegrationTests(unittest.TestCase):
         self.base = self.root
         sha, _ = self.integrate("sync/upstream-2")
         self.assertEqual(self.git("show", "-s", "--format=%P", sha), f"{self.root} {self.source}")
+        self.assertEqual(self.git("show", "-s", "--format=%s", sha), f"sync: upstream-2 @ {self.source[:7]}")
 
     def test_conflict(self):
         self.base = self.commit("text", "fork\n")
