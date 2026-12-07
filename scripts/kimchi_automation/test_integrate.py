@@ -6,9 +6,10 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 if __package__:
-    from . import integrate as mod
+    from . import integrate as mod, pi_repair
 else:
     import integrate as mod
+    import pi_repair
 
 
 class IntegrationTests(unittest.TestCase):
@@ -69,7 +70,7 @@ class IntegrationTests(unittest.TestCase):
         self.base = self.commit("text", "fork\n")
 
         def resolve(repo, paths, failure):
-            self.assertEqual(paths, ["text"])
+            self.assertEqual(paths, {"text"})
             self.assertIn("CONFLICT", failure)
             (repo / "text").write_text("fork + official\n")
             return "combined both edits"
@@ -95,7 +96,7 @@ class IntegrationTests(unittest.TestCase):
         self.verify.side_effect = [RuntimeError("text mismatch"), RuntimeError("text mismatch"), None]
 
         def resolve(repo, paths, failure):
-            self.assertEqual(paths, ["text"])
+            self.assertEqual(paths, {"text"})
             self.assertEqual(failure, "text mismatch")
             (repo / "text").write_text("correct\n")
             return "corrected text"
@@ -109,6 +110,33 @@ class IntegrationTests(unittest.TestCase):
             self.integrate()
         self.assertEqual(self.repair.call_count, 2)
         self.assertEqual(self.verify.call_count, 6)
+
+    def test_verified_repair_requests_unchanged_tracked_file(self):
+        self.base = self.commit('korean.yaml', 'existing keys\n')
+        editions = {'edits':[{'path':'korean.yaml','old':'existing keys','new':'existing keys\nnew key'}],
+                    'report':'새 공식 문구에 맞춰 번역을 추가'}
+
+        def check(repo, sha):
+            self.verified(repo, sha)
+            if 'new key' not in (repo/'korean.yaml').read_text():
+                raise RuntimeError('missing Korean key')
+
+        def ask(home, prompt, packet, timeout):
+            self.assertEqual((self.repo/'korean.yaml').read_text(), 'existing keys\n')
+            if 'korean.yaml' in packet['catalog']:
+                self.assertNotIn('korean.yaml', packet['files'])
+                return {'read_files':['korean.yaml']}
+            self.assertEqual(packet['files']['korean.yaml']['working'], 'existing keys\n')
+            return editions
+
+        self.verify.side_effect = check
+        self.repair.side_effect = lambda repo, paths, error: pi_repair.repair(repo,repo,paths,error,'develop',self.source)
+        with patch.object(pi_repair, '_ask', side_effect=ask) as queried:
+            sha, report = self.integrate()
+        self.assertEqual(self.git('show', f'{sha}:korean.yaml'), 'existing keys\nnew key')
+        self.assertEqual(self.git('show', '-s', '--format=%P', sha), f'{self.base} {self.source}')
+        self.assertEqual(report, editions['report'])
+        self.assertEqual((queried.call_count,self.verify.call_count),(2,3))
 
     def test_transient_failure_does_not_wake_pi(self):
         self.verify.side_effect = [RuntimeError("test timed out"), None]

@@ -98,12 +98,13 @@ def integrate(repo: Path, branch, base, source, prepare, verify, repair, *, push
 
     def fix(paths, reason):
         index = _git(repo, "ls-files", "--stage", "-z").stdout
-        report = repair(repo, sorted(paths), reason)
+        approved = set(paths)  # The trusted resolver adds only files it supplied to Pi.
+        report = repair(repo, approved, reason)
         if not isinstance(report, str) or not report.strip():
             raise ValueError("repair must explain its resolution")
         edits = (_paths(repo, "diff", "--no-renames", "--name-only", "-z")
                  | _paths(repo, "ls-files", "--others", "--exclude-standard", "-z"))
-        if index != _git(repo, "ls-files", "--stage", "-z").stdout or edits - paths:
+        if index != _git(repo, "ls-files", "--stage", "-z").stdout or edits - approved:
             raise ValueError("repair modified files outside its worktree scope")
         if edits:
             _git(repo, "add", "-A", "--", *sorted(edits))
