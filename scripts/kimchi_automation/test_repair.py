@@ -1,96 +1,107 @@
+import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-import pi_repair
-from pi_repair import allowed, apply_edits, extract
+import pi_repair as mod
 
 
-class PacketTests(unittest.TestCase):
+class WorkspaceTests(unittest.TestCase):
     def setUp(self):
-        tmp = tempfile.TemporaryDirectory(); self.addCleanup(tmp.cleanup)
-        self.root=Path(tmp.name).resolve(); (self.root/'a.cpp').write_text('old\n')
+        tmp=tempfile.TemporaryDirectory(); self.addCleanup(tmp.cleanup)
+        self.root=Path(tmp.name).resolve(); self.repo=self.root/'live'; self.repo.mkdir()
+        self.work=self.root/'repo'; self.work.mkdir()
+        self.git(self.repo,'init','-qb','develop')
+        self.git(self.repo,'config','user.name','Test')
+        self.git(self.repo,'config','user.email','test@example.invalid')
+        (self.repo/'a.cpp').write_text('common\n')
+        (self.repo/'korean.yaml').write_text('old\n')
+        (self.repo/'platformio.ini').write_text('safe\n')
+        self.git(self.repo,'add','.')
+        self.git(self.repo,'commit','-qm','fixture')
 
-    def test_exact_replacement_and_report(self):
-        report=apply_edits(self.root,{'a.cpp'},{'edits':[{'path':'a.cpp','old':'old','new':'new'}],'report':'동작과 근거'})
-        self.assertEqual(report,'동작과 근거'); self.assertEqual((self.root/'a.cpp').read_text(),'new\n')
+    def git(self, repo, *args):
+        return mod.git(repo,*args).decode().strip()
 
-    def test_outside_scope_symlink_and_protected_paths(self):
-        (self.root/'alias').symlink_to(self.root/'a.cpp')
-        for p in ('../a.cpp','alias','.git/config','.github/workflows/release.yml','AGENTS.md','freeink-sdk/file',
-                  'scripts/kimchi_automation/watch.py','scripts//kimchi_automation/watch.py','partitions.csv',
-                  'platformio.ini','test/CMakeLists.txt','scripts/check_app_size.py','firmware.bin'):
-            self.assertFalse(allowed(self.root,p))
-        edits=[{'path':'a.cpp','old':'old','new':'x'},{'path':'other','old':'','new':'x'}]
-        with self.assertRaises(ValueError): apply_edits(self.root,{'a.cpp'},{'edits':edits,'report':'why'})
-        self.assertEqual((self.root/'a.cpp').read_text(),'old\n')
+    def commit(self, line):
+        (self.repo/'a.cpp').write_text(line+'\n')
+        self.git(self.repo,'commit','-qam',line)
 
-    def test_requires_explicit_decision_for_markerless_conflict(self):
-        with self.assertRaisesRegex(ValueError,'explicit decisions'):
-            apply_edits(self.root,{'a.cpp'},{'edits':[],'report':'ok'},['a.cpp'])
-        apply_edits(self.root,{'a.cpp'},{'edits':[{'path':'a.cpp','keep':True}],'report':'keep'},['a.cpp'])
-        self.assertEqual((self.root/'a.cpp').read_text(),'old\n')
+    def test_snapshot_copies_git_stages_but_not_remote_or_local_secrets(self):
+        self.git(self.repo,'remote','add','origin','https://example.invalid')
+        self.git(self.repo,'checkout','-qb','official'); self.commit('official')
+        self.git(self.repo,'checkout','-q','develop'); self.commit('kimchi')
+        (self.repo/'local-secret').write_text('not tracked')
+        with self.assertRaises(subprocess.CalledProcessError): self.git(self.repo,'merge','official')
+        mod.snapshot(self.repo,self.work)
+        for stage,line in (('1','common'),('2','kimchi'),('3','official')):
+            self.assertEqual(self.git(self.work,'show',f':{stage}:a.cpp'),line)
+        self.assertEqual((self.work/'a.cpp').read_bytes(),(self.repo/'a.cpp').read_bytes())
+        self.assertEqual(self.git(self.work,'remote'),'')
+        self.assertFalse((self.work/'local-secret').exists())
+        self.assertNotEqual((self.work/'.git/index').stat().st_ino,(self.repo/'.git/index').stat().st_ino)
 
-    def init_catalog(self):
-        for path in ('b.yaml','untracked.yaml','platformio.ini'):
-            (self.root/path).write_text('original\n')
-        subprocess.run(['git','init','-q'],cwd=self.root,check=True)
-        subprocess.run(['git','add','a.cpp','b.yaml','platformio.ini'],cwd=self.root,check=True)
+    def before(self):
+        mod.snapshot(self.repo,self.work)
+        return {p:mod._file(self.work,p) for p in mod.tracked(self.repo)}
 
-    def test_unsupplied_edit_first_requests_context_without_applying(self):
-        self.init_catalog()
-        approved={'a.cpp'}
-        proposed={'edits':[{'path':'b.yaml','old':'original','new':'correct'}],'report':'fix'}
-        supplied=[]
-        def answer(home,prompt,packet,timeout):
-            self.assertEqual((self.root/'b.yaml').read_text(),'original\n')
-            self.assertNotIn('platformio.ini',packet['catalog'])
-            self.assertNotIn('untracked.yaml',packet['catalog'])
-            supplied.append(set(packet['files']))
-            return proposed
-        with patch.object(pi_repair,'_ask',side_effect=answer):
-            self.assertEqual(pi_repair.repair(self.root,self.root,approved,'failure','develop','sha'),'fix')
-        self.assertEqual(supplied,[{'a.cpp'},{'a.cpp','b.yaml'}])
-        self.assertEqual(approved,{'a.cpp','b.yaml'})
-        self.assertEqual((self.root/'b.yaml').read_text(),'correct\n')
+    def test_direct_changes_and_explicit_new_text_only(self):
+        before=self.before()
+        (self.work/'a.cpp').write_text('resolved\n')
+        (self.work/'new.h').write_text('new\n')
+        (self.work/'build.out').write_text('not approved\n')
+        changes,report=mod.collect(self.repo,self.work,before,{'a.cpp'},{'report':'merged','add':['new.h']})
+        self.assertEqual((set(changes),report),({'a.cpp','new.h'},'merged'))
+        self.assertEqual((self.repo/'a.cpp').read_text(),'common\n')
 
-    def test_catalog_rejects_protected_untracked_and_repeated_requests(self):
-        self.init_catalog()
-        for name in ('platformio.ini','untracked.yaml','b.yaml'):
-            approved={'a.cpp'}
-            with self.subTest(path=name), patch.object(pi_repair,'_ask',return_value={'read_files':[name]}):
-                with self.assertRaisesRegex(ValueError,'eligible repo repair scope'):
-                    pi_repair.repair(self.root,self.root,approved,'failure','develop','sha')
-            self.assertEqual(approved,{'a.cpp'})
-            self.assertEqual((self.root/name).read_text(),'original\n')
+    def test_protected_file_mode_binary_and_deletion_are_rejected(self):
+        before=self.before()
+        for name,change in (
+            ('platformio.ini',lambda p:p.write_text('unsafe\n')),
+            ('a.cpp',lambda p:p.chmod(0o755)),
+            ('a.cpp',lambda p:p.write_bytes(b'\x00')),
+            ('a.cpp',lambda p:p.unlink()),
+        ):
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                change(self.work/name)
+                try: mod.collect(self.repo,self.work,before,set(),{'report':'wrong'})
+                finally: shutil.copy2(self.repo/name,self.work/name)
+        for p in ('../a.cpp','.git/config','.Git/config','scripts//kimchi_automation/watch.py',
+                  'freeink-sdk/file','firmware.bin','.github/workflows/release.yml','partitions.csv'):
+            self.assertFalse(mod.allowed(self.repo,p))
 
-    def test_file_request_budget_is_visible_and_enforced(self):
-        self.init_catalog()
-        approved={'a.cpp'}
-        for name in ('c.json','d.h'):
-            (self.root/name).write_text('original\n')
-        subprocess.run(['git','add','c.json','d.h'],cwd=self.root,check=True)
-        choices=iter(['b.yaml','c.json','d.h'])
-        remaining=[]
-        def ask(home,prompt,packet,timeout):
-            remaining.append(packet['file_requests_remaining'])
-            return {'read_files':[next(choices)]}
-        with patch.object(pi_repair,'_ask',side_effect=ask):
-            with self.assertRaisesRegex(ValueError,'budget'):
-                pi_repair.repair(self.root,self.root,approved,'failure','develop','sha')
-        self.assertEqual(remaining,[2,1,0])
-        self.assertEqual(approved,{'a.cpp'})
+    def test_symlink_parent_hardlink_and_unresolved_markers_are_rejected(self):
+        before=self.before()
+        outside=self.root/'outside'; outside.mkdir(); (outside/'new.h').write_text('outside')
+        (self.work/'link').symlink_to(outside,target_is_directory=True)
+        with self.assertRaises(OSError): mod.collect(self.repo,self.work,before,set(),{'report':'wrong','add':['link/new.h']})
+        (self.work/'borrowed').hardlink_to(outside/'new.h')
+        with self.assertRaisesRegex(ValueError,'unsafe repair file'):
+            mod.collect(self.repo,self.work,before,set(),{'report':'wrong','add':['borrowed']})
+        (self.work/'a.cpp').write_text('<<<<<<< ours\n=======\n>>>>>>> theirs\n')
+        with self.assertRaisesRegex(ValueError,'conflicted'):
+            mod.collect(self.repo,self.work,before,{'a.cpp'},{'report':'wrong'})
+        shutil.copy2(self.repo/'a.cpp',self.work/'a.cpp')
+        with self.assertRaisesRegex(ValueError,'unresolved'):
+            mod.collect(self.repo,self.work,before,{'a.cpp'},{'report':'no keep'})
+        self.assertEqual(mod.collect(self.repo,self.work,before,{'a.cpp'}, {'report':'keep','keep':['a.cpp']})[0],{})
 
-    def test_non_conflict_cannot_delete_whole_file(self):
-        with self.assertRaisesRegex(ValueError,'deletion'):
-            apply_edits(self.root,{'a.cpp'},{'edits':[{'path':'a.cpp','delete':True}],'report':'delete'})
-        self.assertTrue((self.root/'a.cpp').exists())
+    def test_no_model_after_sandbox_failure(self):
+        with patch.object(mod,'probe',side_effect=RuntimeError('blocked')), patch.object(mod,'_ask') as ask:
+            with self.assertRaisesRegex(RuntimeError,'blocked'):
+                mod.repair(self.root,self.repo,{'a.cpp'},'failure','develop','pinned')
+        ask.assert_not_called()
 
-    def test_conflict_excerpt(self):
-        text='line\n'*1000+'<<<<<<< HEAD\nkimchi\n=======\nupstream\n>>>>>>> remote\n'+'line\n'*1000
-        self.assertIn('kimchi\n=======\nupstream',extract(text,1000))
+    @unittest.skipUnless(sys.platform=='darwin','uses production macOS sandbox')
+    def test_real_sandbox_blocks_egress_host_data_and_git_mutation(self):
+        mod.snapshot(self.repo,self.work)
+        mod.probe(mod.configure(self.work,self.root),self.root)
+        self.assertEqual((self.root/'outside').read_text(),'not visible to Pi\n')
+        self.assertEqual((self.work/'platformio.ini').read_text(),'safe\n')
+        self.assertEqual(self.git(self.work,'status','--short','--untracked-files=no'),'')
 
 
 if __name__ == '__main__': unittest.main()

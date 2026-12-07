@@ -285,7 +285,7 @@ def process(mode):
 def verifier_id():
     src=Path(__file__).resolve().parent
     h=hashlib.sha256()
-    for path in sorted([*src.glob('*.py'), src.parents[1]/'.github/workflows/release.yml']):
+    for path in sorted([*src.glob('*.py'), *src.glob('*.ts'), src.parents[1]/'.github/workflows/release.yml']):
         h.update(path.name.encode()+b'\0'+path.read_bytes())
     return h.hexdigest()
 

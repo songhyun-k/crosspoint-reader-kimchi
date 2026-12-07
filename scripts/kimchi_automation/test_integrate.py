@@ -111,32 +111,33 @@ class IntegrationTests(unittest.TestCase):
         self.assertEqual(self.repair.call_count, 2)
         self.assertEqual(self.verify.call_count, 6)
 
-    def test_verified_repair_requests_unchanged_tracked_file(self):
+    def test_verified_repair_edits_unchanged_tracked_file_in_workspace(self):
         self.base = self.commit('korean.yaml', 'existing keys\n')
-        editions = {'edits':[{'path':'korean.yaml','old':'existing keys','new':'existing keys\nnew key'}],
-                    'report':'새 공식 문구에 맞춰 번역을 추가'}
+        resolution = '새 공식 문구에 맞춰 번역을 추가'
 
         def check(repo, sha):
             self.verified(repo, sha)
             if 'new key' not in (repo/'korean.yaml').read_text():
                 raise RuntimeError('missing Korean key')
 
-        def ask(home, prompt, packet, timeout):
-            self.assertEqual((self.repo/'korean.yaml').read_text(), 'existing keys\n')
-            if 'korean.yaml' in packet['catalog']:
-                self.assertNotIn('korean.yaml', packet['files'])
-                return {'read_files':['korean.yaml']}
-            self.assertEqual(packet['files']['korean.yaml']['working'], 'existing keys\n')
-            return editions
+        def ask(home, directory, lane, source, failure, conflicts):
+            work=directory/'repo'
+            self.assertEqual((self.repo/'korean.yaml').read_text(),'existing keys\n')
+            self.assertEqual((work/'korean.yaml').read_text(),'existing keys\n')
+            self.assertEqual(pi_repair.git(work,'show','HEAD:korean.yaml'),b'existing keys\n')
+            self.assertEqual(pi_repair.git(work,'remote'),b'')
+            (work/'korean.yaml').write_text('existing keys\nnew key\n')
+            return {'report':resolution}
 
         self.verify.side_effect = check
-        self.repair.side_effect = lambda repo, paths, error: pi_repair.repair(repo,repo,paths,error,'develop',self.source)
-        with patch.object(pi_repair, '_ask', side_effect=ask) as queried:
-            sha, report = self.integrate()
+        with tempfile.TemporaryDirectory() as home:
+            self.repair.side_effect = lambda repo, paths, error: pi_repair.repair(Path(home),repo,paths,error,'develop',self.source)
+            with patch.object(pi_repair,'probe'), patch.object(pi_repair,'_ask',side_effect=ask) as queried:
+                sha, report = self.integrate()
         self.assertEqual(self.git('show', f'{sha}:korean.yaml'), 'existing keys\nnew key')
         self.assertEqual(self.git('show', '-s', '--format=%P', sha), f'{self.base} {self.source}')
-        self.assertEqual(report, editions['report'])
-        self.assertEqual((queried.call_count,self.verify.call_count),(2,3))
+        self.assertEqual(report,resolution)
+        self.assertEqual((queried.call_count,self.verify.call_count),(1,3))
 
     def test_transient_failure_does_not_wake_pi(self):
         self.verify.side_effect = [RuntimeError("test timed out"), None]
