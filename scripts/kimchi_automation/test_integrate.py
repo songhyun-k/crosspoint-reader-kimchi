@@ -122,7 +122,8 @@ class IntegrationTests(unittest.TestCase):
             if 'new key' not in (repo/'korean.yaml').read_text():
                 raise RuntimeError('missing Korean key')
 
-        def ask(home, directory, lane, source, failure, conflicts):
+        def ask(home, directory, lane, source, failure, conflicts, restored):
+            self.assertFalse(restored)
             work=directory/'repo'
             self.assertEqual((self.repo/'korean.yaml').read_text(),'existing keys\n')
             self.assertEqual((work/'korean.yaml').read_text(),'existing keys\n')

@@ -101,6 +101,30 @@ class WatchTests(unittest.TestCase):
         w.write_json(self.state,{'tags':{},'observed':{},'errors':{},'historical':[],'results':{}})
         return remote
 
+    def test_develop_resumes_one_progressing_tip_without_retrying_its_descendant(self):
+        branches={'develop':'u3'}; remote={'develop':'base','master':'master'}
+        self.stub('refresh',return_value=(branches,remote,{}, {}, [], '2.0.0'))
+        self.stub('tag_oids',return_value={}); self.stub('recover'); self.stub('check_checkout')
+        checkout=self.stub('git',return_value=''); self.stub('branch_version',return_value='2.1.0-kimchi.0')
+        self.stub('ancestor',side_effect=lambda a,b: a==b or (a,b)==('u3','u4'))
+        candidate=self.stub('candidate',side_effect=[w.RepairTimeout(2,True),w.RepairTimeout(2,False),('fixed','report')])
+        push=self.stub('_publish')
+        w.write_json(self.state,{'historical':[],'tags':{},'observed':{},'errors':{},'results':{}})
+        (self.state.parent/'live').touch()
+        with patch.object(w.time,'time',return_value=100): w.process('work')
+        self.assertEqual(candidate.call_count,1); push.assert_not_called()
+        self.assertEqual(json.loads(self.state.read_text())['develop_repair'],{'base':'base','source':'u3'})
+        branches['develop']='u4'
+        with patch.object(w.time,'time',return_value=699): w.process('work')
+        self.assertEqual(candidate.call_count,1)  # no competing attempt while the checkpoint is cooling down
+        with patch.object(w.time,'time',return_value=700): w.process('work')
+        self.assertEqual(candidate.call_count,2); push.assert_not_called()
+        self.assertNotIn('develop_repair',json.loads(self.state.read_text()))
+        with patch.object(w.time,'time',return_value=701): w.process('work')
+        self.assertEqual([call.args[0].source for call in candidate.call_args_list],['u3','u3','u4'])
+        self.assertTrue(all(c.args[0]=='status' for c in checkout.call_args_list))
+        push.assert_called_once_with(w.REPO,'develop','base','fixed')
+
     def test_interrupted_release_reuses_pin_after_rc2_and_bad_branch(self):
         remote=self.worker(); (self.state.parent/'live').touch()
         def check_pin(repo,lane,base,sha):

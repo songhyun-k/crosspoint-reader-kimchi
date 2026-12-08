@@ -95,6 +95,44 @@ class WorkspaceTests(unittest.TestCase):
                 mod.repair(self.root,self.repo,{'a.cpp'},'failure','develop','pinned')
         ask.assert_not_called()
 
+    def test_timeout_saves_safe_partial_text_and_resumes_exact_stage_only(self):
+        source='pinned'; paths={'a.cpp'}
+        def timeout(home,directory,lane,source,failure,conflicts,restored):
+            self.assertEqual(restored,{})
+            work=directory/'repo'
+            (work/'a.cpp').write_text('working partial\n')
+            (work/'korean.yaml').write_bytes(b'\x00')
+            (work/'platformio.ini').write_text('must not be checkpointed\n')
+            (work/'untracked.cpp').write_text('temporary\n')
+            raise subprocess.TimeoutExpired('pi',mod.REPAIR_TIMEOUT)
+        with patch.object(mod,'probe'), patch.object(mod,'_ask',side_effect=timeout):
+            with self.assertRaisesRegex(mod.RepairTimeout,'90분 초과; 미검증 수정 1개') as error:
+                mod.repair(self.root,self.repo,paths,'failure','develop',source)
+        self.assertTrue(error.exception.progress)
+        self.assertEqual(paths,{'a.cpp'})
+        self.assertEqual((self.repo/'a.cpp').read_text(),'common\n')
+        checkpoint=mod.checkpoint_path(self.root,self.repo,'develop',source)
+        self.assertEqual(checkpoint.stat().st_mode & 0o777,0o600)
+        self.assertNotEqual(checkpoint,mod.checkpoint_path(self.root,self.repo,'develop','other'))
+        original=self.git(self.repo,'rev-parse','HEAD')
+        self.commit('changed base')
+        self.assertNotEqual(checkpoint,mod.checkpoint_path(self.root,self.repo,'develop',source))
+        self.git(self.repo,'checkout','--detach',original)
+
+        def resume(home,directory,lane,source,failure,conflicts,restored):
+            self.assertEqual(restored,{'a.cpp':'working partial\n'})
+            work=directory/'repo'
+            self.assertEqual((work/'a.cpp').read_text(),'working partial\n')
+            self.assertEqual((work/'platformio.ini').read_text(),'safe\n')
+            self.assertEqual((work/'korean.yaml').read_text(),'old\n')
+            self.assertFalse((work/'untracked.cpp').exists())
+            (work/'a.cpp').write_text('finished\n')
+            return {'report':'fixed'}
+        with patch.object(mod,'probe'), patch.object(mod,'_ask',side_effect=resume):
+            self.assertEqual(mod.repair(self.root,self.repo,paths,'failure','develop',source),'fixed')
+        self.assertEqual((self.repo/'a.cpp').read_text(),'finished\n')
+        self.assertFalse(checkpoint.exists())
+
     @unittest.skipUnless(sys.platform=='darwin','uses production macOS sandbox')
     def test_real_sandbox_blocks_egress_host_data_and_git_mutation(self):
         mod.snapshot(self.repo,self.work)

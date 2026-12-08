@@ -92,6 +92,13 @@ if (parsedSize != fileSize) {
 
 ## `section.bin`
 
+### Version 106 (Kimchi)
+
+The 46-byte header is unchanged. Stored words now reflect CSS `text-transform`,
+and closing punctuation stays with a preceding explicit hyphen or em dash.
+Only v106 complete and v176 partial sections load. Clipping layout signature v5
+invalidates old page-local word ranges without changing saved progress.
+
 ### Version 105 (Kimchi, upstream 2.1.0rc layout)
 
 The 46-byte header stores `publisherFonts`, then `characterWrap`, between
@@ -162,6 +169,18 @@ build changes emergency word breaking, including when the old hyphenation
 setting was off, so both complete and partial older caches must be rebuilt.
 Explicit/soft hyphens and CJK break opportunities remain independent of language
 pattern data. The partial-cache sentinel follows the section version automatically.
+
+### Version 79
+
+Binary layout unchanged from Version 77. Invalidates cached line breaks where closing punctuation followed an explicit hyphen or em dash so those sections re-paginate with the punctuation kept attached.
+
+### Version 78
+
+Words are stored after CSS `text-transform` is applied (uppercase, lowercase or
+capitalize), so a cached page holds the transformed text.
+
+CSS cache version 21 appends a `textTransform` byte to each style, after
+`preserveWhitespace`: 0 none, 1 uppercase, 2 lowercase, 3 capitalize, 4 not declared.
 
 ### Version 77
 
@@ -517,7 +536,7 @@ import std.mem;
 import std.string;
 import std.core;
 
-#define EXPECTED_VERSION 105
+#define EXPECTED_VERSION 106
 #define MAX_STRING_LENGTH 65535
 #define FOOTNOTE_NUMBER_LEN 32
 #define FOOTNOTE_HREF_LEN 256

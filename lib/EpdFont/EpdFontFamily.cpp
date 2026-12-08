@@ -42,9 +42,9 @@ void EpdFontFamily::getTextDimensions(const char* string, int* w, int* h, const 
   const auto* fallback = fallbackFont(style);
   const bool halfSize = (style & (SUP | SUB)) != 0;
   const bool fallbackBold = glyphFallback && glyphFallback->needsSyntheticBold(style);
-  font->getTextDimensions(string, w, h, fallback, needsSyntheticBold(style), halfSize, fallbackBold);
+  font->getTextDimensions(string, w, h, fallback, needsSyntheticBold(style), halfSize, fallbackBold, omitMissingGlyphs);
   if (font != fallback && useFallbackOnly()) {
-    fallback->getTextDimensions(string, w, h, fallback, fallbackBold, halfSize);
+    fallback->getTextDimensions(string, w, h, fallback, fallbackBold, halfSize, fallbackBold, omitMissingGlyphs);
   }
 }
 
@@ -83,7 +83,7 @@ const EpdFont* EpdFontFamily::fallbackFont(const Style style) const {
 }
 
 const EpdFont* EpdFontFamily::glyphFont(const uint32_t cp, const Style style) const {
-  return getFont(style)->fontForCodepoint(cp, fallbackFont(style));
+  return getFont(style)->fontForCodepoint(cp, fallbackFont(style), omitMissingGlyphs);
 }
 
 const EpdGlyph* EpdFontFamily::getGlyph(const uint32_t cp, EpdGlyph& scratch, const Style style,

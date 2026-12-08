@@ -139,6 +139,7 @@ const uint8_t* GfxRenderer::getGlyphBitmap(const GlyphBitmapSource& source, cons
       return sdFont->getOverflowBitmap(glyph);  // may be nullptr for zero-width glyphs
     }
   }
+  if (!fontData->bitmap) return nullptr;
   return &fontData->bitmap[glyph->dataOffset];
 }
 
@@ -290,12 +291,30 @@ void GfxRenderer::removeFont(int fontId) {
   if (fontCacheManager_) fontCacheManager_->clearCache();
   fontMap.erase(fontId);
   sdCardFonts_.erase(fontId);
+  glyphFallbackIds_.erase(fontId);
+  relinkGlyphFallbacks();
 }
 
 void GfxRenderer::insertFont(const int fontId, EpdFontFamily font) {
   auto result = fontMap.insert({fontId, font});
   if (!result.second) {
     LOG_ERR("GFX", "Font ID %d already registered, ignoring duplicate", fontId);
+  }
+  relinkGlyphFallbacks();
+}
+
+void GfxRenderer::setGlyphFallbackFont(const int fontId, const int fallbackFontId) {
+  glyphFallbackIds_[fontId] = fallbackFontId;
+  relinkGlyphFallbacks();
+}
+
+void GfxRenderer::relinkGlyphFallbacks() {
+  for (const auto& [fontId, fallbackId] : glyphFallbackIds_) {
+    const auto font = fontMap.find(fontId);
+    if (font == fontMap.end()) continue;
+    const auto fallback = fontMap.find(fallbackId);
+    font->second.setGlyphFallback(fallback != fontMap.end() && fallbackId != fontId ? &fallback->second : nullptr,
+                                  /*omitMissing=*/false);
   }
 }
 

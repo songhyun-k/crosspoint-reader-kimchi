@@ -15,7 +15,7 @@ import time
 from integrate import integrate, InfrastructureError, _publish, _sync_sdk
 from publish import parse_release, publish
 from verify import matrix, verify
-from pi_repair import repair
+from pi_repair import RepairTimeout, repair
 
 UP = 'https://github.com/crosspoint-reader/crosspoint-reader.git'
 FORK = 'https://github.com/songhyun-k/crosspoint-reader-kimchi.git'
@@ -323,13 +323,14 @@ def process_jobs(mode,armed):
         if mode=='live': ledger['observed'][name]=sha
         if lane in remote and ancestor(sha,remote[lane]): continue
         if lane not in remote and ledger.get('initial_lines',{}).get(name)==sha: continue
-        base=remote.get(lane,remote['master'])
-        sources=[sha]
+        source=sha
         if lane=='develop':
-            # A failed intermediate commit may be followed by its fix. Never skip its ancestry.
-            common=git('merge-base',base,sha)
-            sources=git('rev-list','--reverse','--first-parent',common+'..'+sha).splitlines() or [sha]
-        jobs.extend(Job(lane,s,kind,'') for s in sources)
+            # A single pinned tip retains every official ancestor without retrying the same conflict on each one.
+            pending=ledger.get('develop_repair')
+            if (pending and pending['base']==remote.get(lane) and ancestor(pending['source'],sha)
+                    and not ancestor(pending['source'],remote[lane])):
+                source=pending['source']
+        jobs.append(Job(lane,source,kind,''))
     jobs+=list(release_jobs(releases,tags,raw,ledger))
     if mode=='live':
         write_json(STATE,ledger)
@@ -423,9 +424,22 @@ def process_jobs(mode,armed):
             notice('done:'+key,f'{event}: 공식 {job.source[:12]} → {sha[:12]}\n{url}\n{gate_report(job.kind,passed,report)}')
             recover(completed=True)
             ledger['results'][key]=sha; ledger['errors'].pop(key,None)
+            if job.kind=='develop': ledger.pop('develop_repair',None)
         except Exception as exc:
-            ledger['errors'][error_key]=time.time()+(600 if isinstance(exc,InfrastructureError) else 6*3600)
-            notice('error:'+error_key,f'Kimchi {mode} {job.lane} 미완료 ({job.source[:12]}): {exc}\n{gate_report(job.kind,passed,report)}')
+            notice_key='error:'+error_key
+            if isinstance(exc,RepairTimeout):
+                delay=600 if exc.progress else 1800
+                notice_key+= ':repair-progress' if exc.progress else ':repair-stalled'
+                print(f'Kimchi {job.lane} {job.source[:12]}: {exc}',flush=True)
+            else:
+                delay=600 if isinstance(exc,InfrastructureError) else 6*3600
+            if job.kind=='develop':
+                if isinstance(exc,RepairTimeout) and exc.progress:
+                    ledger['develop_repair']={'base':base,'source':job.source}
+                else:
+                    ledger.pop('develop_repair',None)
+            ledger['errors'][error_key]=time.time()+delay
+            notice(notice_key,f'Kimchi {mode} {job.lane} 미완료 ({job.source[:12]}): {exc}\n{gate_report(job.kind,passed,report)}')
             if armed:
                 write_json(STATE,ledger)
                 write_json(HOME/'state/rehearsal-retry.json',ledger['errors'][error_key])

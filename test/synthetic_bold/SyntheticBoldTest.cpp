@@ -266,6 +266,19 @@ TEST_F(SyntheticBoldTest, LaidOutGlyphsKeepTheirShapedAdvanceOffsetAndZeroAdvanc
   }
 }
 
+TEST_F(SyntheticBoldTest, RemovingFontsRelinksOnlyRegisteredBookFallbacks) {
+  const auto& fonts = renderer.getFontMap();
+  renderer.setGlyphFallbackFont(1, 2);
+  ASSERT_TRUE(fonts.at(1).hasGlyphFallback());
+  renderer.removeFont(2);
+  EXPECT_FALSE(fonts.at(1).hasGlyphFallback());
+  renderer.insertFont(2, EpdFontFamily(6, &regular, &bold));
+  EXPECT_TRUE(fonts.at(1).hasGlyphFallback());
+  renderer.removeFont(1);
+  renderer.insertFont(1, EpdFontFamily(6, &regular));
+  EXPECT_FALSE(fonts.at(1).hasGlyphFallback());
+}
+
 TEST_F(SyntheticBoldTest, SdGlyphFallbackUsesItsOwnRealBoldFaceForMetricsAndInk) {
   storage_test::files["font"] = cpfont(1);
   SdCardFont sd;

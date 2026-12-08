@@ -92,7 +92,8 @@ namespace {
 // v103: Kimchi character wrap and paragraph indent mode on the v73 layout.
 // v104: remove the Kimchi indent mode; paragraphIndentSpaces alone determines the indent.
 // v105: Kimchi character wrap and numeric indentation on the shaped, publisher-font layout.
-constexpr uint8_t SECTION_FILE_VERSION = 105;
+// v106: CSS text-transform and closing punctuation after explicit hyphens and em dashes.
+constexpr uint8_t SECTION_FILE_VERSION = 106;
 // Written into the version field while a build is in progress; patched to
 // SECTION_FILE_VERSION only when the build is finalized. An abandoned /
 // crash-interrupted .bin therefore carries version 0, which loadSectionFile rejects

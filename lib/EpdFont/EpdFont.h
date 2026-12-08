@@ -3,14 +3,16 @@
 
 class EpdFont {
   void getTextBounds(const char* string, int startX, int startY, int* minX, int* minY, int* maxX, int* maxY,
-                     const EpdFont* fallback, bool syntheticBold, bool halfSize, bool fallbackBold) const;
+                     const EpdFont* fallback, bool syntheticBold, bool halfSize, bool fallbackBold,
+                     bool omitMissing) const;
 
  public:
   const EpdFontData* data;
   explicit EpdFont(const EpdFontData* data) : data(data) {}
   ~EpdFont() = default;
   void getTextDimensions(const char* string, int* w, int* h, const EpdFont* fallback = nullptr,
-                         bool syntheticBold = false, bool halfSize = false, bool fallbackBold = false) const;
+                         bool syntheticBold = false, bool halfSize = false, bool fallbackBold = false,
+                         bool omitMissing = true) const;
 
   // Emboldening is one output pixel, including at SUP/SUB scale. Zero-advance
   // marks stay overlays; all advancing glyphs use the same spacing contract.
@@ -24,8 +26,9 @@ class EpdFont {
   // Compact built-ins expand into scratch. SD and TTF retain their cache pointer identity.
   const EpdGlyph* getGlyph(uint32_t cp, EpdGlyph& scratch, uint32_t* index = nullptr) const;
 
-  // With an explicit fallback, omit characters that neither font covers.
-  const EpdFont* fontForCodepoint(uint32_t cp, const EpdFont* fallback) const;
+  // Picks the face for cp. When neither font covers cp, omits it if omitMissing is true,
+  // otherwise routes to the face that can draw the replacement glyph.
+  const EpdFont* fontForCodepoint(uint32_t cp, const EpdFont* fallback, bool omitMissing = true) const;
 
   /// Like getGlyph(), but supplies metrics for missing solid block symbols.
   /// Synthetic solids return GlyphBitmapSource::SOLID through index.
