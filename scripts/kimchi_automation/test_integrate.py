@@ -70,15 +70,21 @@ class IntegrationTests(unittest.TestCase):
 
     def test_conflict(self):
         self.base = self.commit("text", "fork\n")
+        sync_order = []
+
+        def sync(repo):
+            sync_order.append((repo / ".git/MERGE_HEAD").is_file())
 
         def resolve(repo, paths, failure):
+            self.assertEqual(sync_order, [False, True])
             self.assertEqual(paths, {"text"})
             self.assertIn("CONFLICT", failure)
             (repo / "text").write_text("fork + official\n")
             return "combined both edits"
 
         self.repair.side_effect = resolve
-        sha, report = self.integrate()
+        with patch.object(mod, "_sync_sdk", side_effect=sync):
+            sha, report = self.integrate()
         self.assertEqual(self.git("show", sha + ":text"), "fork + official")
         self.assertEqual(report, "combined both edits")
 

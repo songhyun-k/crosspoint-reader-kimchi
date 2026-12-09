@@ -92,6 +92,15 @@ if (parsedSize != fileSize) {
 
 ## `section.bin`
 
+### Version 107 (Kimchi)
+
+The 46-byte header is unchanged from v106. Cached line breaks now also reflect
+upstream v80 small caps, which measure lowercase letters in a smaller companion
+font when the reader font has one, so v106 sections rebuild. Only v107 complete
+and v175 partial sections load. Everything else from v106 (CSS `text-transform`
+in the stored words, closing punctuation kept with a preceding explicit hyphen or
+em dash, Kimchi character wrap and numeric indentation) is unchanged.
+
 ### Version 106 (Kimchi)
 
 The 46-byte header is unchanged. Stored words now reflect CSS `text-transform`,
@@ -536,7 +545,7 @@ import std.mem;
 import std.string;
 import std.core;
 
-#define EXPECTED_VERSION 106
+#define EXPECTED_VERSION 107
 #define MAX_STRING_LENGTH 65535
 #define FOOTNOTE_NUMBER_LEN 32
 #define FOOTNOTE_HREF_LEN 256

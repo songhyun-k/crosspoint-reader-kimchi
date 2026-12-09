@@ -89,11 +89,15 @@ namespace {
 //      data), and TextBlocks store each complex-script word's drawn form so page turns
 //      never shape.
 // v77: Book-embedded @font-face fonts (publisherFonts joins the header).
+// v78: text-transform changes the stored text.
+// v79: Keep closing punctuation attached after explicit hyphens and em dashes.
+// v80: Small caps measure with a smaller font size when one exists.
 // v103: Kimchi character wrap and paragraph indent mode on the v73 layout.
 // v104: remove the Kimchi indent mode; paragraphIndentSpaces alone determines the indent.
 // v105: Kimchi character wrap and numeric indentation on the shaped, publisher-font layout.
 // v106: CSS text-transform and closing punctuation after explicit hyphens and em dashes.
-constexpr uint8_t SECTION_FILE_VERSION = 106;
+// v107: v106 layout with upstream v80 small caps, whose widths change cached line breaks.
+constexpr uint8_t SECTION_FILE_VERSION = 107;
 // Written into the version field while a build is in progress; patched to
 // SECTION_FILE_VERSION only when the build is finalized. An abandoned /
 // crash-interrupted .bin therefore carries version 0, which loadSectionFile rejects

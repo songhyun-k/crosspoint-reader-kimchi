@@ -1,14 +1,38 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { spawn } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 
 const MAX_BYTES = 50 * 1024;
+const MAX_REPORT_BYTES = 32 * 1024;
 
 export default function (pi: ExtensionAPI) {
   const configPath = process.env.KIMCHI_REPAIR_CONFIG;
   if (process.platform !== "darwin" || !configPath) throw new Error("Mac repair sandbox is required");
   const cfg = JSON.parse(readFileSync(configPath, "utf8"));
+  let submitted = false;
+  pi.registerTool({
+    name: "finish_repair",
+    label: "Submit repair result",
+    description: "Submit the final report once, as the only tool call in your last turn. This never approves or publishes a change.",
+    promptSnippet: "Submit the final structured repair report after editing is complete",
+    executionMode: "sequential",
+    parameters: Type.Object({
+      report: Type.String({ minLength: 1, maxLength: 4500, description: "Korean summary, actual checks and unverified limits" }),
+      keep: Type.Array(Type.String(), { description: "Unmerged paths deliberately left unchanged" }),
+      add: Type.Array(Type.String(), { maxItems: 16, description: "New regular text files to import" }),
+    }, { additionalProperties: false }),
+    async execute(_id, result, signal) {
+      if (signal?.aborted || submitted) throw new Error("Repair report not accepted again");
+      if (!result.report.trim()) throw new Error("Repair report must not be blank");
+      const payload = JSON.stringify(result);
+      if (Buffer.byteLength(payload, "utf8") > MAX_REPORT_BYTES) throw new Error("Repair report exceeds 32 KiB");
+      // Only the trusted tool can write this path, outside the model's shell sandbox.
+      writeFileSync(cfg.result, payload, { encoding: "utf8", flag: "wx", mode: 0o600 });
+      submitted = true;
+      return { details: undefined, content: [{ type: "text", text: "Repair report recorded; independent validation is still required." }], terminate: true };
+    },
+  });
   pi.registerTool({
     name: "workspace_bash",
     label: "Workspace bash",
@@ -17,7 +41,7 @@ export default function (pi: ExtensionAPI) {
     executionMode: "sequential",
     parameters: Type.Object({ command: Type.String(), timeout: Type.Optional(Type.Number()) }),
     async execute(_id, { command, timeout = 60 }, signal) {
-      if (signal?.aborted) throw new Error("Workspace command cancelled");
+      if (signal?.aborted || submitted) throw new Error("Workspace command no longer allowed");
       const args = ["-f", cfg.profile, "/bin/bash", "--noprofile", "--norc", "-c",
         "ulimit -c 0; ulimit -f 131072; umask 077\n" + command];
       const child = spawn("/usr/bin/sandbox-exec", args,

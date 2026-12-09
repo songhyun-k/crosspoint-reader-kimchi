@@ -21,14 +21,13 @@
 #include "../Memory/Memory.h"
 #include "FontCacheManager.h"
 #include "GlyphBitmap.h"
+#include "ScaledGlyph.h"
 
 namespace {
-// Synthesized small caps: lowercase letters draw as capitals at roughly x-height.
-constexpr int SMALL_CAPS_SCALE_NUM = 3;
-constexpr int SMALL_CAPS_SCALE_DEN = 4;
-constexpr int32_t scaleSmallCapAdvance(const int32_t advanceFP) {
-  return (advanceFP * SMALL_CAPS_SCALE_NUM + SMALL_CAPS_SCALE_DEN / 2) / SMALL_CAPS_SCALE_DEN;
-}
+// Small caps draw lowercase letters as capitals from the reader font at this scale,
+// which puts their cap height a little above the body x-height. Without a smaller
+// font size, they are synthesized from the full-size capitals (see ScaledGlyph.h).
+constexpr float SMALL_CAPS_FONT_SCALE = 0.8f;
 }  // namespace
 
 namespace {
@@ -503,15 +502,18 @@ enum class TextRotation { None, Rotated90CW };
 // Coordinate mapping and cursor advance direction are selected at compile time via the template parameter.
 // Render a glyph scaled by scaleNum/scaleDen: 1/2 for SUP/SUB, 3/4 for small caps.
 //
-// Each destination pixel samples the source block it covers. At 1/2, any ink in
-// the block draws, preserving thin strokes that nearest-neighbor sampling can skip;
-// milder reductions need majority coverage so stems don't thicken.
+// Each destination pixel takes the area-weighted mean of the source pixels it
+// covers as a 2bpp level, so the gray passes anti-alias scaled glyphs like
+// unscaled ones without thickening their strokes.
 //
-// drawText() scales the advance width by the same factor.
+// drawText() scales the advance width by the same factor so layout reserves exactly
+// the right horizontal space for the scaled glyph.
 template <TextRotation rotation = TextRotation::None>
-static void renderCharScaled(const GfxRenderer& renderer, const EpdFontFamily& fontFamily, const uint32_t cp,
-                             int cursorX, int cursorY, const bool pixelState, const EpdFontFamily::Style style,
-                             const int scaleNum, const int scaleDen) {
+static void renderCharScaled(const GfxRenderer& renderer, GfxRenderer::RenderMode renderMode,
+                             const EpdFontFamily& fontFamily, const uint32_t cp, int cursorX, int cursorY,
+                             const bool pixelState, const EpdFontFamily::Style style, const int scaleNum,
+                             const int scaleDen) {
+  if (renderer.grayPlanesAreAbsolute()) renderMode = GfxRenderer::BW;
   EpdGlyph scratch;
   GlyphBitmapSource source;
   const EpdGlyph* glyph = fontFamily.getGlyphMetrics(cp, scratch, style, &source);
@@ -520,61 +522,65 @@ static void renderCharScaled(const GfxRenderer& renderer, const EpdFontFamily& f
 
   const int srcW = glyph->width;
   const int srcH = glyph->height;
-  const int dstW = (srcW * scaleNum + scaleDen - 1) / scaleDen;
-  const int dstH = (srcH * scaleNum + scaleDen - 1) / scaleDen;
+  const int dstW = scaledGlyph::scaledExtent(srcW, scaleNum, scaleDen);
+  const int dstH = scaledGlyph::scaledExtent(srcH, scaleNum, scaleDen);
+  // Scale the glyph bearing by the same factor so the scaled glyph sits at the correct
+  // pixel offset from the (already-shifted) cursor position.
   const int left = glyph->left * scaleNum / scaleDen;
   const int top = glyph->top * scaleNum / scaleDen;
   const bool bold = fontFamily.needsSyntheticBold(style, fontData);
+  // Logical screen bounds of the scaled glyph, including the synthetic bold column.
+  const int originX = rotation == TextRotation::Rotated90CW ? cursorX + fontData->ascender - top : cursorX + left;
+  const int originY = rotation == TextRotation::Rotated90CW ? cursorY - left : cursorY - top;
+  const int drawWidth = dstW + (bold && dstW && dstH);
+  if constexpr (rotation == TextRotation::Rotated90CW) {
+    if (!renderer.glyphIntersectsStrip(originX, originY - (drawWidth - 1), originX + dstH - 1, originY)) return;
+  } else {
+    if (!renderer.glyphIntersectsStrip(originX, originY, originX + drawWidth - 1, originY + dstH - 1)) return;
+  }
+
   if (source.index == GlyphBitmapSource::SOLID) {
-    const int drawWidth = dstW + (bold && dstW && dstH);
     if constexpr (rotation == TextRotation::Rotated90CW) {
-      renderer.fillRect(cursorX + fontData->ascender - top, cursorY - left - drawWidth + 1, dstH, drawWidth,
-                        pixelState);
+      renderer.fillRect(originX, originY - drawWidth + 1, dstH, drawWidth, pixelState);
     } else {
-      renderer.fillRect(cursorX + left, cursorY - top, drawWidth, dstH, pixelState);
+      renderer.fillRect(originX, originY, drawWidth, dstH, pixelState);
     }
     return;
   }
   const uint8_t* bitmap = renderer.getGlyphBitmap(source, glyph);
   if (!bitmap) return;
-  const bool halving = scaleNum * 2 == scaleDen;
   const bool is2Bit = fontData->is2Bit;
 
   // Raw sample value: 1-bit fonts read 0 or 3, 2-bit fonts 0 (white) .. 3 (black).
-  const auto sample = [&](const int pos) -> uint8_t {
+  const auto sample = [&](const int x, const int y) -> uint8_t {
+    const int pos = y * srcW + x;
     if (is2Bit) return (bitmap[pos >> 2] >> ((3 - (pos & 3)) * 2)) & 0x3;
     return ((bitmap[pos >> 3] >> (7 - (pos & 7))) & 1) ? 3 : 0;
   };
 
+  // One destination row at 2bpp. glyph->width is uint8_t and scale <= 1, so dstW <= 255.
+  uint8_t row[64];
   for (int dstY = 0; dstY < dstH; dstY++) {
-    const int srcY0 = dstY * scaleDen / scaleNum;
-    const int srcY1 = std::min(srcH, std::max(srcY0 + 1, ((dstY + 1) * scaleDen + scaleNum - 1) / scaleNum));
+    memset(row, 0, (dstW + 3) / 4);
+    const scaledGlyph::SrcSpan srcRows = scaledGlyph::srcSpan(dstY, srcH, scaleNum, scaleDen);
+    bool anyInk = false;
     for (int dstX = 0; dstX < dstW; dstX++) {
-      const int srcX0 = dstX * scaleDen / scaleNum;
-      const int srcX1 = std::min(srcW, std::max(srcX0 + 1, ((dstX + 1) * scaleDen + scaleNum - 1) / scaleNum));
-      int coverage = 0;
-      uint8_t maxRaw = 0;
-      int samples = 0;
-      for (int y = srcY0; y < srcY1; y++) {
-        for (int x = srcX0; x < srcX1; x++) {
-          const uint8_t raw = sample(y * srcW + x);
-          coverage += raw;
-          maxRaw = std::max(maxRaw, raw);
-          samples++;
-        }
-      }
-      const bool ink = halving ? (is2Bit ? (maxRaw >= 2 || coverage >= 2) : maxRaw != 0)
-                               : samples > 0 && coverage * 2 >= samples * 3;
-      if (!ink) continue;
-      if constexpr (rotation == TextRotation::Rotated90CW) {
-        const int x = cursorX + fontData->ascender - top + dstY;
-        const int y = cursorY - left - dstX;
-        renderer.drawPixel(x, y, pixelState);
-        if (bold) renderer.drawPixel(x, y - 1, pixelState);
-      } else {
-        renderer.drawPixel(cursorX + left + dstX, cursorY - top + dstY, pixelState);
-        if (bold) renderer.drawPixel(cursorX + left + dstX + 1, cursorY - top + dstY, pixelState);
-      }
+      const int level = scaledGlyph::downscaledLevel(sample, srcW, srcRows, dstX, dstY, scaleNum, scaleDen);
+      if (level == 0) continue;
+      row[dstX >> 2] |= static_cast<uint8_t>(level << (6 - (dstX & 3) * 2));
+      anyInk = true;
+    }
+    if (!anyInk) continue;
+    // Place this destination row where the unscaled per-pixel path would put it.
+    // Rotated text runs glyph x up the screen and glyph y to the right, so a row
+    // shifts the screen x; unrotated text shifts the screen y. The row is one
+    // pixel tall, so only its origin needs the offset.
+    if constexpr (rotation == TextRotation::Rotated90CW) {
+      const glyphBitmap::Frame frame{cursorX + fontData->ascender - top + dstY, cursorY - left, 0, -1, 1, 0};
+      renderer.drawGlyphBitmap(row, dstW, 1, frame, /*twoBit=*/true, renderMode, pixelState, bold);
+    } else {
+      const glyphBitmap::Frame frame{cursorX + left, cursorY - top + dstY, 1, 0, 0, 1};
+      renderer.drawGlyphBitmap(row, dstW, 1, frame, /*twoBit=*/true, renderMode, pixelState, bold);
     }
   }
 }
@@ -814,10 +820,14 @@ void GfxRenderer::drawVisualText(const int fontId, const int resolvedFontId, con
   int lastBaseTop = 0;
   int32_t prevAdvanceFP = 0;  // 12.4 fixed-point: prev glyph's advance + next kern for snap
 
+  const int smallFontId = (style & EpdFontFamily::SMALL_CAPS) ? smallCapsFontId(resolvedFontId) : 0;
   if (fontCacheManager_ && fontCacheManager_->isScanning()) {
     fontCacheManager_->recordText(renderedText, resolvedFontId, style);
+    if (smallFontId != 0) fontCacheManager_->recordText(renderedText, smallFontId, style);
     return;
   }
+  const EpdFontFamily* smallFont = smallFontId != 0 ? &fontMap.find(smallFontId)->second : nullptr;
+  bool prevFromSmallFont = false;
 
   const auto fontIt = fontMap.find(resolvedFontId);
   if (fontIt == fontMap.end()) {
@@ -831,7 +841,6 @@ void GfxRenderer::drawVisualText(const int fontId, const int resolvedFontId, con
   }
 
   const char* textCursor = renderedText;
-  const bool isSupSub = (style & (EpdFontFamily::SUP | EpdFontFamily::SUB)) != 0;
   uint32_t cp;
   uint32_t prevCp = 0;
   shaping::PendingGlyph shaped;
@@ -867,40 +876,60 @@ void GfxRenderer::drawVisualText(const int fontId, const int resolvedFontId, con
       cp = font.applyLigatures(cp, textCursor, style);
     }
 
+    const bool isSupSub = (style & (EpdFontFamily::SUP | EpdFontFamily::SUB)) != 0;
+    const bool fromSmallFont = isSmallCap && smallFont != nullptr && !isSupSub;
+    const EpdFontFamily& glyphFont = fromSmallFont ? *smallFont : font;
     EpdGlyph scratch;
     GlyphBitmapSource source;
-    const EpdGlyph* glyph = font.getGlyphMetrics(cp, scratch, style, &source);
+    // The small caps companion font supplies the glyph; source.font then carries its
+    // bitmap and weight, so synthetic bold follows the face actually drawn.
+    const EpdGlyph* glyph = glyphFont.getGlyphMetrics(cp, scratch, style, &source);
     // Neither the UI font nor its built-in fallback covers cp.
-    if (!glyph && !isShapedGlyph && font.hasGlyphFallback()) continue;
+    if (!glyph && !isShapedGlyph && glyphFont.hasGlyphFallback()) continue;
 
     // Differential rounding: snap (previous advance + current kern) as one unit so
     // identical character pairs always produce the same pixel step regardless of
-    // where they fall on the line.
+    // where they fall on the line. No kern across a small caps font switch.
     if (prevCp != 0) {
-      const auto kernFP = kernUnlessShaped(font, prevCp, cp, style, shapedText);  // 4.4 fixed-point kern
+      const auto kernFP = prevFromSmallFont == fromSmallFont
+                              ? kernUnlessShaped(glyphFont, prevCp, cp, style, shapedText)
+                              : 0;  // 4.4 fixed-point kern
       lastBaseX += fp4::toPixel(prevAdvanceFP + kernFP) + trackingUnlessShaped(prevCp, cp, tracking, shapedText);
     }
 
     lastBaseLeft = glyph ? glyph->left : 0;
     lastBaseWidth = glyph ? glyph->width : 0;
     lastBaseTop = glyph ? glyph->top : 0;
-    const int32_t raw = shaped.advanceOr(glyph ? glyph->advanceX : 0);
-    prevAdvanceFP = EpdFont::advanceForRender(!isSupSub && isSmallCap ? scaleSmallCapAdvance(raw) : raw,
-                                              font.needsSyntheticBold(style, source.font), isSupSub);
+    // 12.4 fixed-point, scaled with a scaled glyph so the cursor moves by the space it occupies.
+    prevAdvanceFP =
+        scaledGlyph::advanceFP(shaped.advanceOr(glyph ? glyph->advanceX : 0), isSupSub, isSmallCap, fromSmallFont);
+    // Synthetic bold widens the drawn glyph, so the cursor must advance by that pixel too.
+    // Judge it against the face that actually drew the glyph (the small caps companion).
+    if (glyphFont.needsSyntheticBold(style, source.font) && prevAdvanceFP > 0) {
+      prevAdvanceFP += fp4::fromPixel(1);
+    }
     const int dx = isSupSub ? shaped.dx / 2 : shaped.dx;
     const int dy = isSupSub ? shaped.dy / 2 : shaped.dy;
     shaped.reset();
 
     if (isSupSub) {
       // yPos already carries the vertical offset applied by TextBlock::render().
-      renderCharScaled(*this, font, cp, lastBaseX + dx, yPos + dy, black, style, 1, 2);
-    } else if (isSmallCap) {
-      renderCharScaled(*this, font, cp, lastBaseX, yPos, black, style, SMALL_CAPS_SCALE_NUM, SMALL_CAPS_SCALE_DEN);
+      renderCharScaled(*this, renderMode, font, cp, lastBaseX + dx, yPos + dy, black, style,
+                       scaledGlyph::SUP_SUB_SCALE_NUM, scaledGlyph::SUP_SUB_SCALE_DEN);
+    } else if (isSmallCap && !fromSmallFont) {
+      renderCharScaled(*this, renderMode, font, cp, lastBaseX, yPos, black, style, scaledGlyph::SMALL_CAPS_SCALE_NUM,
+                       scaledGlyph::SMALL_CAPS_SCALE_DEN);
     } else {
-      renderCharImpl<TextRotation::None>(*this, renderMode, font, cp, lastBaseX + dx, yPos + dy, black, style);
+      renderCharImpl<TextRotation::None>(*this, renderMode, glyphFont, cp, lastBaseX + dx, yPos + dy, black, style);
     }
     prevCp = cp;
+    prevFromSmallFont = fromSmallFont;
   }
+}
+
+int GfxRenderer::smallCapsFontId(const int fontId) const {
+  const int id = resolveFontVariant(fontId, SMALL_CAPS_FONT_SCALE);
+  return id != 0 && id != fontId && ensureFontLoaded(id) ? id : 0;
 }
 
 namespace {
@@ -2333,6 +2362,14 @@ int GfxRenderer::measureVisualText(const int resolvedFontId, const char* text, c
   const bool skipShaping = sdLayout && !font.hasGlyphFallback() && !data->kernHandler && !data->kernMatrix &&
                            !data->kernRowOffsets && !data->ligaturePairs;
   if (!sdLayout && font.hasGlyphFallback()) ensureSdGlyphsResident(resolvedFontId, text, style, true);
+  // Small caps measure their lowercase letters in the smaller companion font, so
+  // the width reserved matches the glyph drawText() will draw.
+  const int smallFontId = (style & EpdFontFamily::SMALL_CAPS) ? smallCapsFontId(resolvedFontId) : 0;
+  const EpdFontFamily* smallFont = smallFontId != 0 ? &fontMap.find(smallFontId)->second : nullptr;
+  const auto smallSdIt = sdCardFonts_.find(smallFontId);
+  const bool smallSdLayout = mode == TextMeasureMode::Layout && smallSdIt != sdCardFonts_.end();
+  const uint8_t smallStyleIdx = smallSdLayout ? resolveSdCardStyle(*smallSdIt->second, style) : 0;
+  bool prevFromSmallFont = false;
   shaping::PendingGlyph shaped;
   while ((cp = utf8NextCodepoint(reinterpret_cast<const uint8_t**>(&text)))) {
     if (shapedText && shaped.consume(cp)) continue;
@@ -2349,17 +2386,27 @@ int GfxRenderer::measureVisualText(const int resolvedFontId, const char* text, c
       cp = font.applyLigatures(cp, text, style);
     }
 
-    const auto* face = font.hasGlyphFallback() ? font.glyphFont(cp, style) : nullptr;
-    if (font.hasGlyphFallback() && !face && !isShapedGlyph) continue;
-    GlyphBitmapSource source{face ? face->data : nullptr};
+    const bool fromSmallFont = isSmallCap && smallFont != nullptr && !halfSize;
+    const EpdFontFamily& glyphFont = fromSmallFont ? *smallFont : font;
+    // A glyph drawn from a fallback face must measure from that face, not the SD table.
+    GlyphBitmapSource source{glyphFont.getData(style)};
+    if (!fromSmallFont && font.hasGlyphFallback()) {
+      const auto* face = font.glyphFont(cp, style);
+      source.font = face ? face->data : nullptr;
+    }
+    // Shaped glyphs carry their advance; only fetch the glyph when they don't.
     int32_t raw = shaped.advanceFP;
     if (!isShapedGlyph || raw < 0) {
-      if (sdLayout && (!font.hasGlyphFallback() || source.font == data)) {
+      // Layout reads advances from the SD card table when it applies, without glyph I/O.
+      if (fromSmallFont && smallSdLayout) {
+        raw = smallSdIt->second->getAdvanceOrLoad(cp, smallStyleIdx);
+      } else if (!fromSmallFont && sdLayout && (!font.hasGlyphFallback() || source.font == data)) {
         raw = sdIt->second->getAdvanceOrLoad(cp, styleIdx);
       } else {
         EpdGlyph scratch;
-        const auto* glyph = font.getGlyphMetrics(cp, scratch, style, &source);
-        if (!glyph && !isShapedGlyph && font.hasGlyphFallback()) continue;
+        const auto* glyph = glyphFont.getGlyphMetrics(cp, scratch, style, &source);
+        // Neither the UI font nor its built-in fallback covers cp.
+        if (!glyph && !isShapedGlyph && glyphFont.hasGlyphFallback()) continue;
         raw = glyph ? glyph->advanceX : 0;
       }
     }
@@ -2368,12 +2415,18 @@ int GfxRenderer::measureVisualText(const int resolvedFontId, const char* text, c
     // Differential rounding: snap (previous advance + current kern) together,
     // matching drawText so measurement and rendering agree exactly.
     if (prevCp != 0) {
-      const auto kernFP = skipShaping ? 0 : kernUnlessShaped(font, prevCp, cp, style, shapedText);
+      // No kern across a small caps font switch.
+      const auto kernFP = prevFromSmallFont == fromSmallFont && !skipShaping
+                              ? kernUnlessShaped(glyphFont, prevCp, cp, style, shapedText)
+                              : 0;  // 4.4 fixed-point kern
       widthPx += fp4::toPixel(prevAdvanceFP + kernFP) + trackingUnlessShaped(prevCp, cp, tracking, shapedText);
     }
-    prevAdvanceFP = EpdFont::advanceForRender(!halfSize && isSmallCap ? scaleSmallCapAdvance(raw) : raw,
-                                              font.needsSyntheticBold(style, source.font), halfSize);
+    // raw already holds the shaped advance when the shaper supplied one, else the glyph's.
+    prevAdvanceFP = scaledGlyph::advanceFP(raw, halfSize, isSmallCap, fromSmallFont);
+    // Synthetic bold widens the drawn glyph by one column, as drawText() advances.
+    if (glyphFont.needsSyntheticBold(style, source.font) && prevAdvanceFP > 0) prevAdvanceFP += fp4::fromPixel(1);
     prevCp = cp;
+    prevFromSmallFont = fromSmallFont;
   }
   widthPx += fp4::toPixel(prevAdvanceFP);  // final glyph's advance
   return widthPx;
@@ -2465,23 +2518,50 @@ int GfxRenderer::drawScaledCodepoint(const int fontId, const uint32_t cp, const 
   const int left = x + glyph->left * scale256 / 256;
   const int top = baselineY - glyph->top * scale256 / 256;
   // Source position of each destination pixel centre, 16.16 fixed point.
+  // The synthetic bold column is part of the drawn extent, so cull on it too.
+  const int drawW = dstW + (syntheticBold && dstW && dstH ? 1 : 0);
+  if (!glyphIntersectsStrip(left, top, left + drawW - 1, top + dstH - 1)) return advance;
+  const RenderMode mode = absoluteGrayPlanes ? BW : renderMode;
   const int32_t step = (256 << 16) / scale256;
   const int32_t origin = step / 2 - (1 << 15);
+  // Rows are drawn as 2bpp runs of up to 256 pixels (drop caps can scale up). A
+  // synthetic bold column widens the row by one pixel, so each run carries one extra
+  // pixel that takes the last pixel's ink; the seam carries over to the next run.
+  constexpr int RUN = 256;
+  uint8_t run[(RUN + 1 + 3) / 4];
   for (int dy = 0; dy < dstH; ++dy) {
     const int32_t sy = origin + dy * step;
     const int y0 = sy >> 16;
     const int fy = (sy >> 8) & 0xFF;
-    for (int dx = 0; dx < dstW; ++dx) {
-      const int32_t sx = origin + dx * step;
-      const int x0 = sx >> 16;
-      const int fx = (sx >> 8) & 0xFF;
-      const int upper = sample(x0, y0) * (256 - fx) + sample(x0 + 1, y0) * fx;
-      const int lower = sample(x0, y0 + 1) * (256 - fx) + sample(x0 + 1, y0 + 1) * fx;
-      // Ink where interpolated coverage reaches half of full black (3).
-      if ((upper * (256 - fy) + lower * fy) * 2 >= 3 * 256 * 256) {
-        drawPixel(left + dx, top + dy, true);
-        if (syntheticBold) drawPixel(left + dx + 1, top + dy, true);
+    int previousLevel = 0;  // Ink of the pixel left of this run, for the bold column.
+    for (int runX = 0; runX < dstW; runX += RUN) {
+      const int runW = std::min(RUN, dstW - runX);
+      memset(run, 0, (runW + 1 + 3) / 4);
+      int lastOwnLevel = 0;
+      bool anyInk = false;
+      for (int i = 0; i < runW; ++i) {
+        const int32_t sx = origin + (runX + i) * step;
+        const int x0 = sx >> 16;
+        const int fx = (sx >> 8) & 0xFF;
+        const int upper = sample(x0, y0) * (256 - fx) + sample(x0 + 1, y0) * fx;
+        const int lower = sample(x0, y0 + 1) * (256 - fx) + sample(x0 + 1, y0 + 1) * fx;
+        // Interpolated coverage 0..3 in 16.16, rounded to a 2bpp level.
+        const int own = ((upper * (256 - fy) + lower * fy) + (1 << 15)) >> 16;
+        // Bold inks one pixel right of each inked source pixel: merge the neighbour's ink.
+        const int level = syntheticBold ? std::max(own, previousLevel) : own;
+        previousLevel = own;
+        lastOwnLevel = own;
+        if (level == 0) continue;
+        run[i >> 2] |= static_cast<uint8_t>(level << (6 - (i & 3) * 2));
+        anyInk = true;
       }
+      if (syntheticBold && lastOwnLevel != 0) {
+        run[runW >> 2] |= static_cast<uint8_t>(lastOwnLevel << (6 - (runW & 3) * 2));
+        anyInk = true;
+      }
+      if (!anyInk) continue;
+      const glyphBitmap::Frame frame{left + runX, top + dy, 1, 0, 0, 1};
+      drawGlyphBitmap(run, syntheticBold ? runW + 1 : runW, 1, frame, /*twoBit=*/true, mode, true);
     }
   }
   return advance;
@@ -2609,8 +2689,9 @@ void GfxRenderer::drawTextRotated90CW(const int fontId, const int x, const int y
                                               font.needsSyntheticBold(style, source.font), halfSize);
     // Text x runs along screen -y and text y along screen +x.
     if (halfSize) {
-      renderCharScaled<TextRotation::Rotated90CW>(*this, font, cp, x + shaped.dy / 2, lastBaseY - shaped.dx / 2, black,
-                                                  style, 1, 2);
+      renderCharScaled<TextRotation::Rotated90CW>(*this, renderMode, font, cp, x + shaped.dy / 2,
+                                                  lastBaseY - shaped.dx / 2, black, style,
+                                                  scaledGlyph::SUP_SUB_SCALE_NUM, scaledGlyph::SUP_SUB_SCALE_DEN);
     } else {
       renderCharImpl<TextRotation::Rotated90CW>(*this, renderMode, font, cp, x + shaped.dy, lastBaseY - shaped.dx,
                                                 black, style);

@@ -114,11 +114,14 @@ def integrate(repo: Path, branch, base, source, prepare, verify, repair, *, push
                   "--no-overwrite-ignore", source, check=False)
     merging = (gitdir / "MERGE_HEAD").exists()
     conflicts = _paths(repo, "diff", "--name-only", "--diff-filter=U", "-z")
-    if result.returncode:
-        if result.returncode != 1 or not merging or not conflicts:
-            result.check_returncode()
-        fix(conflicts, os.fsdecode(result.stdout + result.stderr))
+    if result.returncode and (result.returncode != 1 or not merging or not conflicts):
+        result.check_returncode()
+    if conflicts & {".gitmodules", "freeink-sdk"}:
+        raise ValueError("unmerged SDK source or pin requires manual repair")
+    # A staged pin change is from Git, not an edit by Pi. Align it before snapshotting repair scope.
     _sync_sdk(repo)
+    if conflicts:
+        fix(conflicts, os.fsdecode(result.stdout + result.stderr))
     _git(repo, "diff", "--quiet", "--ignore-submodules=none")
     merge_paths = conflicts | _paths(repo, "diff", "--cached", "--no-renames", "--name-only", "-z", base)
 

@@ -1,3 +1,4 @@
+import json
 import shutil
 import subprocess
 import sys
@@ -94,6 +95,28 @@ class WorkspaceTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError,'blocked'):
                 mod.repair(self.root,self.repo,{'a.cpp'},'failure','develop','pinned')
         ask.assert_not_called()
+
+    def test_tool_report_wins_over_conversation_and_blank_stdout(self):
+        result=self.root/mod.REPORT_FILE
+        report={'report':'수리 보고','keep':[],'add':[]}
+        result.write_text(json.dumps(report),encoding='utf-8')
+        for stdout in ('','Here is the report: ```json\n{}\n```'):
+            self.assertEqual(mod.read_reply(self.root,stdout),report)
+        result.write_text('broken receipt')
+        with self.assertRaisesRegex(ValueError,'invalid JSON'):
+            mod.read_reply(self.root,json.dumps(report))
+
+    def test_legacy_final_report_allows_prose_but_not_ambiguous_payloads(self):
+        report={'report':'수리 보고','keep':[],'add':[]}; raw=json.dumps(report)
+        fenced=f'```json\n{raw}\n```'
+        self.assertEqual(mod.read_reply(self.root,raw),report)
+        self.assertEqual(mod.read_reply(self.root,'All conflict markers are gone.\n\n'+fenced+'\nDone.'),report)
+        for stdout in ('no report',fenced+'\n'+fenced):
+            with self.subTest(stdout=stdout),self.assertRaisesRegex(ValueError,'single repair report'):
+                mod.read_reply(self.root,stdout)
+        (self.root/mod.REPORT_FILE).symlink_to(self.root/'absent')
+        with self.assertRaisesRegex(ValueError,'report file'):
+            mod.read_reply(self.root,raw)
 
     def test_timeout_saves_safe_partial_text_and_resumes_exact_stage_only(self):
         source='pinned'; paths={'a.cpp'}
