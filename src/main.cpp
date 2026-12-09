@@ -56,11 +56,17 @@
 #include "activities/ActivityManager.h"
 #include "activities/settings/SdFirmwareUpdateActivity.h"
 #include "components/UITheme.h"
+#include "components/icons/hiResIcons.h"
 #include "fontIds.h"
 #include "network/CrossPointWebServer.h"
 #include "platform/UsbSerialJtagHandoff.h"
 #include "sync/SyncEngine.h"
 #include "util/ButtonNavigator.h"
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+#include <ScaledFont.h>
+
+#include "BoardFontSizes.h"
+#endif
 #include "util/PluginEvents.h"
 #include "util/ScreenshotUtil.h"
 #include "util/SlideSwitch.h"
@@ -639,9 +645,18 @@ void enterDeepSleep(bool fromTimeout = false) {
   const bool wakeOnHeldButton = false;
 #endif
 
+  if (!Storage.prepareForDeepSleep()) {
+    LOG_ERR("SLP", "SD flush failed; refusing to power off");
+    deepSleepInProgress = false;
+    lastInputTime = millis();
+    mappedInputManager.consumePowerGesture();
+    Frontlight.setOn(SETTINGS.frontlightOn != 0);
+    activityManager.goToFullScreenMessage(tr(STR_SD_SLEEP_FAILED));
+    activityManager.loop();
+    return;
+  }
   halTiltSensor.deepSleep();
   display.deepSleep();
-  Storage.prepareForDeepSleep();
   LOG_DBG("MAIN", "Entering deep sleep");
 
   powerManager.startDeepSleep(gpio, wakeOnHeldButton);
@@ -678,16 +693,38 @@ void setupDisplayAndFonts(bool seamless = false) {
   renderer.insertFont(NOTOSANS_16_FONT_ID, notosans16FontFamily);
   renderer.insertFont(NOTOSANS_18_FONT_ID, notosans18FontFamily);
 #endif  // OMIT_FONTS
-  renderer.insertFont(UI_10_FONT_ID, kimchiUiFontFamily);
+#if CROSSPOINT_HIRES_UI_ICONS
+  renderer.setHiResIcons(kHiResIcons, sizeof(kHiResIcons) / sizeof(kHiResIcons[0]));
+#endif
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  // Keep the actual 15pt face alive across SD font selection and fallback.
+  static ScaledFont plusUi;
+  static const EpdFontFamily ui = plusUi.init(renderer, kimchi_ui_10_regular, renderer.uiScale())
+                                      ? EpdFontFamily(scaledFontPointSize(10), plusUi.font())
+                                      : kimchiUiFontFamily;
+#else
+  const auto& ui = kimchiUiFontFamily;
+#endif
+  renderer.insertFont(UI_10_FONT_ID, ui);
   renderer.insertFont(KIMCHI_BATANG_14_FONT_ID, kimchiBatangFontFamily);
 
-  sdFontSystem.begin(renderer, kimchiUiFontFamily);
+  sdFontSystem.begin(renderer, ui);
 
   LOG_DBG("MAIN", "Fonts setup");
 }
 
 void setup() {
   BoardConfig::holdPowerRails();
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  // A deep-sleep wake is the power-off fallback (the Plus's only deep sleep),
+  // woken by the expander's INT, which any key or the accelerometer can pull.
+  // Unless the power key is held, sleep again now: before the rest of setup, so
+  // a short press is still down, and without repeating the power-off pulses.
+  if (BoardConfig::isMetalioEInk4Plus() && esp_reset_reason() == ESP_RST_DEEPSLEEP &&
+      !freeink::metalioplus::powerKeyHeld()) {
+    powerManager.sleepOnExpanderKey();
+  }
+#endif
 
 #ifdef ENABLE_SERIAL_LOG
 #ifdef CROSSPOINT_WAIT_FOR_USB_SERIAL
@@ -730,15 +767,30 @@ void setup() {
     WiFi.onEvent(applyTxCap, ARDUINO_EVENT_WIFI_STA_START);
     WiFi.onEvent(applyTxCap, ARDUINO_EVENT_WIFI_AP_START);
   }
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  // The AP dropped the S31 for missing ACKs (802.11 reason 34) seconds after
+  // joining and NTP replies went missing. Alongside the profile's 15 dBm TX cap:
+  // no modem sleep from station start (the web server only turns it off once it
+  // starts, after the NTP wait) and 802.11b/g/n only (the S31's 11ax runs on a
+  // pre-release driver). Set before the station connects.
+  WiFi.onEvent(
+      [](arduino_event_id_t, arduino_event_info_t) {
+        esp_err_t err = esp_wifi_set_ps(WIFI_PS_NONE);
+        if (err != ESP_OK) LOG_ERR("WIFI", "Disabling power save failed: %d", err);
+        err = esp_wifi_set_protocol(WIFI_IF_STA, WIFI_PROTOCOL_11B | WIFI_PROTOCOL_11G | WIFI_PROTOCOL_11N);
+        if (err != ESP_OK) LOG_ERR("WIFI", "Limiting to 802.11b/g/n failed: %d", err);
+      },
+      ARDUINO_EVENT_WIFI_STA_START);
+#endif
 
   const auto wakeupReason = gpio.getWakeupReason();
   // Sample the wake hold now — a click wake is released within milliseconds of
   // boot — but defer the sleep-or-boot decision until SETTINGS is loaded below:
   // click-to-wake is a setting, and an X4 battery power-off cuts all power, so
   // only SD state survives to the next boot.
-  // The Metalio boots after the button is released, so it skips the check.
+  // The Metalio boards boot after the button is released, so they skip the check.
   const bool wakeHoldVerified = wakeupReason != HalGPIO::WakeupReason::PowerButton || BoardConfig::isMetalioEInk4() ||
-                                gpio.verifyPowerButtonWakeup();
+                                BoardConfig::isMetalioEInk4Plus() || gpio.verifyPowerButtonWakeup();
   // EEGO A4: a power-button wake needs the button held until 400 ms after boot
   // unless a click is set to wake. Sampled here, at the deadline; the decision
   // waits for SETTINGS like the one above. A released button ends the wait.
@@ -831,13 +883,11 @@ void setup() {
       if (!wakeHoldVerified && SETTINGS.shortPwrBtn != CrossPointSettings::SHORT_PWRBTN::SLEEP &&
           !(FREEINK_DEVICE_PICCO && gpio.isUsbConnected())) {
         LOG_DBG("MAIN", "Power-button wake not held through verification, sleeping");
-        Storage.prepareForDeepSleep();
-        powerManager.startDeepSleep(gpio);
+        if (Storage.prepareForDeepSleep()) powerManager.startDeepSleep(gpio);
       }
       if (!eegoWakeHeld && SETTINGS.shortPwrBtn != CrossPointSettings::SHORT_PWRBTN::SLEEP) {
         LOG_DBG("MAIN", "Power-button wake released before %lu ms, sleeping", EEGO_WAKE_HOLD_MS);
-        Storage.prepareForDeepSleep();
-        powerManager.startDeepSleep(gpio);
+        if (Storage.prepareForDeepSleep()) powerManager.startDeepSleep(gpio);
       }
       break;
     case HalGPIO::WakeupReason::AfterUSBPower:
@@ -854,8 +904,7 @@ void setup() {
       // the device in a USB-replug boot loop (or sleep right after a flash).
       break;
 #else
-      Storage.prepareForDeepSleep();
-      powerManager.startDeepSleep(gpio);
+      if (Storage.prepareForDeepSleep()) powerManager.startDeepSleep(gpio);
       break;
 #endif
     case HalGPIO::WakeupReason::AfterFlash:
@@ -1195,8 +1244,12 @@ void loop() {
 
   // Check for any user activity (button press or release) or active background work
   static unsigned long lastActivityTime = millis();
+  const auto trySleep = [&](bool fromTimeout = false) {
+    enterDeepSleep(fromTimeout);
+    lastActivityTime = millis();  // only returns when storage prevented shutdown
+  };
   const bool userInput = gpio.wasAnyPressed() || gpio.wasAnyReleased() || gpio.wasTouchActivity() ||
-                         halTiltSensor.hadActivity() || remoteActed;
+                         halTiltSensor.hadActivity() || remoteActed || mappedInputManager.hasRemoteClick();
   if (userInput) lastInputTime = millis();
   idleDisplayWhileAwake();
   if (userInput || activityManager.preventAutoSleep() || debugWifiConnecting ||
@@ -1241,7 +1294,7 @@ void loop() {
     // The PMIC wake click can arrive after setup. Drop it before it can outlast the sleep guard.
     mappedInputManager.resetPowerButtonInput();
   } else if (mappedInputManager.powerSleepClick()) {
-    enterDeepSleep();
+    trySleep();
     return;
   }
   const bool powerDoubleClickEnabled =
@@ -1255,8 +1308,7 @@ void loop() {
 #endif
   if (sleepTimeoutMs > 0 && millis() - lastActivityTime >= sleepTimeoutMs) {
     LOG_DBG("SLP", "Auto-sleep triggered after %lu ms of inactivity", sleepTimeoutMs);
-    enterDeepSleep(true);
-    // This should never be hit as `enterDeepSleep` calls esp_deep_sleep_start
+    trySleep(true);
     return;
   }
 
@@ -1273,8 +1325,7 @@ void loop() {
       return;
     }
     LOG_DBG("MAIN", "Power button held %lums, sleeping", gpio.getPowerButtonHeldTime());
-    enterDeepSleep();
-    // This should never be hit as `enterDeepSleep` calls esp_deep_sleep_start
+    trySleep();
     return;
   }
 
@@ -1288,7 +1339,7 @@ void loop() {
   if ((SETTINGS.shortPwrBtn == CrossPointSettings::SHORT_PWRBTN::SLEEP ||
        SETTINGS.shortPwrBtn == CrossPointSettings::SHORT_PWRBTN::IGNORE) &&
       loopStartTime >= allowSleepAt && mappedInputManager.wasPowerSingleClick()) {
-    enterDeepSleep();
+    trySleep();
     return;
   }
 #endif

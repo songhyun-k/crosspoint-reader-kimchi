@@ -42,9 +42,9 @@ class HalStorage::StorageLock {
   ~StorageLock() { xSemaphoreGiveRecursive(HalStorage::getInstance().storageMutex); }
 };
 
-void HalStorage::prepareForDeepSleep() {
+bool HalStorage::prepareForDeepSleep() {
   StorageLock lock;
-  SDCard.shutdown();
+  return SDCard.shutdown();
 }
 
 bool HalStorage::beginUsbDrive() {

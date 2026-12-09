@@ -27,7 +27,8 @@ class HalStorage {
   // the bus pads (no-op on SPI boards). Call only after all file users have
   // stopped; open HalFiles become invalid. A deep-sleep wake resets the MCU and
   // mounts storage again through begin().
-  void prepareForDeepSleep();
+  // False leaves the mount available: the caller must not cut power after a failed flush.
+  bool prepareForDeepSleep();
   // USB Drive exclusively owns the SD card while active. Callers must stop
   // all filesystem work before beginUsbDrive(), then reboot after endUsbDrive().
   bool beginUsbDrive();

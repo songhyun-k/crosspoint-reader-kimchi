@@ -24,6 +24,8 @@
 | BOOX Picco (SD/OTA 자가 업데이트 미지원) | `firmware-picco.bin` |
 | OnePage (ESP32-C61, 2.1 개발 빌드) | `firmware-onepage.bin` |
 
+**Metalio E-Ink 4 Plus(ESP32-S31)**: RickyOS Plus 1.3.1을 사용하던 실기 1대에서 Kimchi 설치·부팅과 기본 동작을 확인했습니다. [설치한 빌드와 남은 실기 점검](docs/kimchi-metalio-plus.ko.md#실기-확인-기록)을 참고하세요. Plus는 개발 전용이며, 정식·RC·OTA 배포 대상이 아닙니다. **위 표의 일반형 E-Ink 4(ESP32-S3) 이미지를 Plus에 설치하지 마세요.**
+
 Kimchi 설치 후 OTA는 이 저장소의 최신 펌웨어를 조회합니다. 추가 SD 폰트는 기기의 폰트 관리 메뉴에서 내려받을 수 있으며, KoPubBatang 12·14·16·18pt를 제공합니다. 폰트 릴리스는 펌웨어의 `latest`와 별도로 관리합니다.
 
 장기 브랜치 `master`에는 upstream 변경을 merge하며, 공개된 이력을 rebase하지 않습니다. 버전은 `<upstream>-kimchi.<번호>` 형식입니다. 이식 출처는 [crosspoint-reader-ko](https://github.com/crosspoint-reader-ko/crosspoint-reader-ko)이며, 아래 원본 설명과 달리 Kimchi의 UI 언어는 한국어·영어이고 언어별 하이픈 패턴은 포함하지 않습니다.
@@ -68,7 +70,7 @@ Check [our Devices page](https://crosspointreader.com/devices) for the full list
 
 - **Bluetooth page turners**: pair a remote under Settings → Connectivity → Bluetooth Page Turner. Map short and long presses to page turns, chapter navigation, the reader menu, or clipping selection.
 
-- **USB Drive mode (X4Pro)**: access the SD card as USB mass storage.
+- **USB Drive mode**: on supported boards, including X4 Pro and the Metalio Plus development build, choose **File Transfer → USB Drive** to access the SD card. Eject it on the computer before leaving USB Drive.
 
 - **Library workflow**: indexed title/author search, recently-added and alphabetical views, multilingual grouping, folder browser, recent books, and SD-cache management.
 

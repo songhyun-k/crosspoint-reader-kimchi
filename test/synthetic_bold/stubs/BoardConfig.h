@@ -9,6 +9,7 @@ struct ViewableInsets {
 };
 struct Profile {
   ViewableInsets viewableInsets;
+  float uiScale = 1.0f;
 };
-inline constexpr Profile ACTIVE{};
+inline Profile ACTIVE{};
 }  // namespace BoardConfig

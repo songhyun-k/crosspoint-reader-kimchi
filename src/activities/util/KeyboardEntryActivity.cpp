@@ -155,8 +155,9 @@ void KeyboardEntryActivity::onEnter() {
   savedCursorPos = 0;
   rightStartCursorPos = 0;
   touchRouter.reset();
-  touchRouter.holdMs = TOUCH_LONG_PRESS_MS;
-  touchRouter.overrideHoldMs = TOUCH_DEL_LONG_PRESS_MS;
+  // Keep total contact time unchanged when Plus touch-down is delayed for the panel.
+  touchRouter.holdMs = TOUCH_LONG_PRESS_MS + 90 - MappedInputManager::TOUCH_DOWN_SELECT_DELAY_MS;
+  touchRouter.overrideHoldMs = TOUCH_DEL_LONG_PRESS_MS + 90 - MappedInputManager::TOUCH_DOWN_SELECT_DELAY_MS;
   interactionsReady = false;
   requestUpdate();
 }
@@ -527,6 +528,13 @@ fui::Rect KeyboardEntryActivity::keyboardRect() const {
 }
 
 void KeyboardEntryActivity::loop() {
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  if (flashArmed && millis() - flashArmedAt > 400) {
+    interactions.clearFlash();
+    flashArmed = false;
+    requestUpdate();
+  }
+#endif
   int tx = 0;
   int ty = 0;
 
@@ -563,6 +571,11 @@ void KeyboardEntryActivity::loop() {
       syncSelectionToValue(result.event.value);
       if (activateValue(result.event.value, result.event.longPress)) {
         haptic_feedback::touchAction(result.event.longPress);
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+        interactions.setFlash(result.event.action, result.event.value);
+        flashArmed = true;
+        flashArmedAt = millis();
+#endif
         requestUpdate();
       }
       return;
@@ -991,8 +1004,14 @@ void KeyboardEntryActivity::render(RenderLock&&) {
   props.altText.font = fui::GfxRendererTarget::FONT_SMALL;
   props.gap = props.rowGap = static_cast<int16_t>(keyboardGap(metrics));
   if (urlPanel) props.uniformKeyWidth = false;  // Shortcut rows stretch independently.
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  // Drive key highlights black/white; fast panel passes leave gray key fills behind.
+  props.background = fui::Paint::none();
+  props.flashStyle = fui::KeyFlashStyle::BlackFill;
+#else
   if (!mappedInput.hasTouch()) props.background = fui::Paint::none();
   frame.target().fill(kbRect, props.background);
+#endif
   const int bottomEdge =
       mappedInput.hasTouch() ? renderer.getScreenHeight() : renderer.getScreenHeight() - metrics.buttonHintsHeight;
   props.bottomHitOverflow = static_cast<int16_t>(std::max(0, bottomEdge - keysRect.bottom()));
@@ -1005,6 +1024,12 @@ void KeyboardEntryActivity::render(RenderLock&&) {
 
   GUI.drawSideButtonHints(renderer, ">", "<");
 
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  if (renderer.isGrayFrame()) {
+    renderer.displayBufferAsync();
+    return;
+  }
+#endif
   renderer.displayBuffer();
 }
 

@@ -20,6 +20,8 @@ size_t chunkSize = 7;
 bool networkOk = true;
 #if FREEINK_DEVICE_X4
 constexpr uint16_t chip = 5;  // ESP32-C3
+#elif FREEINK_DEVICE_METALIO_EINK4_PLUS
+constexpr uint16_t chip = 32;  // ESP32-S31
 #elif FREEINK_DEVICE_ONEPAGE
 constexpr uint16_t chip = 20;  // ESP32-C61
 #else

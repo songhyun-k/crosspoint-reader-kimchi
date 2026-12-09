@@ -176,10 +176,10 @@ class Page {
                        [](const std::unique_ptr<PageElement>& el) { return el->getTag() == TAG_PageImage; });
   }
 
-  bool hasImagesNeedingDecode() const {
-    return std::any_of(elements.begin(), elements.end(), [](const std::unique_ptr<PageElement>& element) {
-      return element->getTag() == TAG_PageImage &&
-             static_cast<const PageImage&>(*element).getImageBlock().needsDecode();
+  bool hasImagesNeedingDecode(const GfxRenderer& renderer, int xOffset, int yOffset) const {
+    return std::any_of(elements.begin(), elements.end(), [&](const std::unique_ptr<PageElement>& element) {
+      return element->getTag() == TAG_PageImage && static_cast<const PageImage&>(*element).getImageBlock().needsDecode(
+                                                       renderer, xOffset + element->xPos, yOffset + element->yPos);
     });
   }
 };

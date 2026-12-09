@@ -1,5 +1,6 @@
 add_executable(SyntheticBoldTest
   SyntheticBoldTest.cpp
+  ${REPO_ROOT}/lib/GfxRenderer/ScaledFont.cpp
   ${REPO_ROOT}/lib/GfxRenderer/GfxRenderer.cpp
   ${REPO_ROOT}/lib/GfxRenderer/FontCacheManager.cpp
   ${REPO_ROOT}/lib/EpdFont/EpdFont.cpp

@@ -7,7 +7,7 @@ options depend on the device.
 - **Power button** contains **Short click** and **Double click**.
 - **Front buttons** contains remapping, orientation, Back behavior, and the two
   long-press settings at the bottom.
-- **Side buttons** contains the reader layout, orientation, and page-turn long press.
+- **Side buttons** contains the reader layout, orientation, and page-turn long press. On the Metalio Plus development build this is also where you assign the shortcut key: single tap defaults to Confirm; double tap and long press default to Ignore.
 - **Taps and gestures** contains **Touch controls while reading** and the page/menu gestures.
 
 On OnePage, the front buttons are Back, Left, Right, and Confirm from left to

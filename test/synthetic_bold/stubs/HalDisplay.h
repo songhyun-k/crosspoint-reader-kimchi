@@ -19,7 +19,7 @@ class HalDisplay {
   static constexpr uint16_t DISPLAY_HEIGHT = 480;
   static constexpr uint16_t DISPLAY_WIDTH_BYTES = DISPLAY_WIDTH / 8;
   static constexpr uint32_t BUFFER_SIZE = DISPLAY_WIDTH_BYTES * DISPLAY_HEIGHT;
-  mutable std::array<uint8_t, BUFFER_SIZE> pixels{};
+  mutable std::array<uint8_t, 1216 * 684 / 8> pixels{};  // includes the larger Plus test viewport
   bool inverted = false;
   uint16_t width = DISPLAY_WIDTH, height = DISPLAY_HEIGHT, stride = DISPLAY_WIDTH_BYTES;
 

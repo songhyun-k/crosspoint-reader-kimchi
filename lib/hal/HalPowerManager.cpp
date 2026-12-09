@@ -8,11 +8,14 @@
 #include <soc/soc_caps.h>
 
 #include <cassert>
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+#include <atomic>
+#endif
 
 #include "AdcBatteryPercent.h"
 #include "HalGPIO.h"
 
-#if FREEINK_DEVICE_EEGO_A4 || FREEINK_DEVICE_PICCO
+#if FREEINK_DEVICE_EEGO_A4 || FREEINK_DEVICE_PICCO || FREEINK_DEVICE_METALIO_EINK4_PLUS
 #include <HalFrontlight.h>
 #endif
 
@@ -26,6 +29,15 @@
 
 HalPowerManager powerManager;  // Singleton instance
 
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+// A deferred panel pass outlives the calling render task's normal-speed lock.
+static std::atomic_bool panelPassNeedsClock{false};
+extern "C" void kimchiPlusHoldPanelClock(const bool hold) {
+  panelPassNeedsClock.store(hold);
+  if (hold) powerManager.setPowerSaving(false);
+}
+#endif
+
 // GPIO13 controls the X4 battery latch and the X3 SD power rail on the C3
 // Xteink boards. Other boards use it for unrelated signals, including the
 // X4 Pro display chip select.
@@ -38,6 +50,11 @@ void HalPowerManager::begin() {
   // Board charger setup (Picco SGM41562: stock charge voltage and limits); a
   // no-op on boards without a configurable charger.
   if (BatteryMonitor::configureCharger()) LOG_INF("PWR", "Charger configured");
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  // EPDiy's two line producers keep the S31 LCD stream fed only at 320 MHz.
+  // Inline draws hold a render lock; a queued pass holds the clock until the worker finishes.
+  setCpuFrequencyMhz(320);
+#endif
   normalFreq = getCpuFrequencyMhz();
   modeMutex = xSemaphoreCreateMutex();
   assert(modeMutex != nullptr);
@@ -58,6 +75,9 @@ void HalPowerManager::setPowerSaving(bool enabled) {
   // nothing, and then run at LOW_POWER_FREQ until the next key press.
   xSemaphoreTake(modeMutex, portMAX_DELAY);
   const LockMode mode = currentLockMode;
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  if (panelPassNeedsClock.load()) enabled = false;
+#endif
 
   if (mode == None && enabled && !isLowPower) {
     LOG_DBG("PWR", "Going to low-power mode");
@@ -82,11 +102,28 @@ void HalPowerManager::setPowerSaving(bool enabled) {
   xSemaphoreGive(modeMutex);
 }
 
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+void HalPowerManager::sleepOnExpanderKey() const {
+  // A sleep with no valid wake source could only end with a reset.
+  if (esp_sleep_is_valid_wakeup_gpio(freeink::metalioplus::EXPANDER_INT_GPIO) &&
+      freeink::metalioplus::prepareKeyWake()) {
+    // armWakeOnPins keeps the RTC domain's pull-up on GPIO2 through the sleep
+    // (the board also has an external one).
+    freeink::PowerManager::armWakeOnPins(1ULL << freeink::metalioplus::EXPANDER_INT_GPIO, true);
+    freeink::PowerManager::deepSleep();
+  }
+  setCpuFrequencyMhz(LOW_POWER_FREQ);
+  freeink::metalioplus::waitForPowerKeyThenRestart();
+}
+#endif
+
 void HalPowerManager::startDeepSleep(HalGPIO& gpio, const bool wakeOnHeldButton) const {
 #if FREEINK_DEVICE_EEGO_A4 || FREEINK_DEVICE_PICCO
   // The frontlight driver and touch share I2C; turn the light off before touch
   // releases the bus. On Picco this also puts the TMA525C to sleep.
   Frontlight.setOn(false);
+#endif
+#if FREEINK_DEVICE_EEGO_A4 || FREEINK_DEVICE_PICCO || FREEINK_DEVICE_METALIO_EINK4 || FREEINK_DEVICE_METALIO_EINK4_PLUS
   gpio.prepareForDeepSleep();
 #endif
 #ifdef ENABLE_SERIAL_LOG
@@ -153,6 +190,16 @@ void HalPowerManager::startDeepSleep(HalGPIO& gpio, const bool wakeOnHeldButton)
   // Deep sleep leaves the board, 4G modem and audio module powered, so cut
   // power instead; the button cold-boots it. Returns only on USB power.
   freeink::metalio::powerOff();
+#endif
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  // The power-switch chip cuts power and the power key cold-boots the board;
+  // it cuts power with USB connected too. Still running means it did not
+  // respond: try once more, then fall back to a key-wake deep sleep. The light
+  // goes off first because that fallback can end up staying awake.
+  Frontlight.setOn(false);
+  freeink::metalioplus::powerOff();
+  freeink::metalioplus::powerOff();
+  sleepOnExpanderKey();
 #endif
 
   if (wakeOnHeldButton) {

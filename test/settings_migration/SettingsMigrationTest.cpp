@@ -38,6 +38,14 @@ int main() {
   reloadClean();
 
   auto entries = getSettingsList(nullptr);
+  const bool hasShortcut = !disk["shortcutButtonTapAction"].isNull();
+  assert(hasShortcut == static_cast<bool>(FREEINK_DEVICE_METALIO_EINK4_PLUS));
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  disk["shortcutButtonTapAction"] = static_cast<uint8_t>(HomeButtonAction::Bookmark);
+  assert(SETTINGS.loadFromFile());
+  reloadClean();
+  assert(disk["shortcutButtonTapAction"] == static_cast<uint8_t>(HomeButtonAction::Bookmark));
+#endif
   assert(std::none_of(entries.begin(), entries.end(),
                       [](const auto& s) { return s.key && std::strcmp(s.key, "paragraphIndent") == 0; }));
   auto it =

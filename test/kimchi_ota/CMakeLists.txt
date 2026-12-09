@@ -16,7 +16,7 @@ configure_file(
   @ONLY
 )
 
-foreach(BOARD IN ITEMS x4 sticky x4pro x4c papermono metalio_eink4 eego_a4 picco onepage)
+foreach(BOARD IN ITEMS x4 sticky x4pro x4c papermono metalio_eink4 metalio_eink4_plus eego_a4 picco onepage)
   string(TOUPPER "${BOARD}" BOARD_FLAG)
   if(BOARD STREQUAL "x4c")
     set(BOARD_FLAG X4CLASSIC)

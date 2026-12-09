@@ -1,0 +1,185 @@
+// Exercise the compiled Plus driver methods with deterministic FreeRTOS and panel substitutes.
+#include <atomic>
+#include <cassert>
+#include <cstdint>
+#include <vector>
+
+enum class Draw { Du, Gc16All };
+enum class RefreshMode { Fast };
+struct EpdBus {};
+struct EpdRect {
+  int x, y, w, h;
+};
+struct EpdiyDriver {
+  struct Geometry {
+    unsigned bufferSize = 1;
+  };
+  Geometry geometry() const { return {}; }
+  void requestResync(uint8_t);
+  void skipInitialResync();
+  void display(EpdBus&, const uint8_t*, const uint8_t*, RefreshMode, bool);
+  bool displayStart(EpdBus&, const uint8_t*, const uint8_t*, RefreshMode, bool);
+  bool supportsAsyncDisplay() const;
+  void displayFinish(EpdBus&, const uint8_t*);
+  bool displayGray16ImageStart(EpdBus&, const uint8_t*, bool, bool, bool*);
+};
+
+bool g_started = true, g_basePending = false, g_resyncPending = false, g_glassMatchesFront = true;
+uint8_t panelFront;
+int freq = 320, failures = 0;
+std::vector<int> drawn;
+std::vector<Draw> modes;
+struct HalPowerManager {
+  enum LockMode { None, NormalSpeed };
+  LockMode currentLockMode = None;
+  int normalFreq = 320;
+  static constexpr int LOW_POWER_FREQ = 80;
+  bool isLowPower = false;
+  void* modeMutex = this;
+  void setPowerSaving(bool);
+} powerManager;
+constexpr int WIFI_MODE_NULL = 0;
+struct { int getMode() const { return WIFI_MODE_NULL; } } WiFi;
+bool refuseClock = false;
+int getCpuFrequencyMhz() { return freq; }
+bool setCpuFrequencyMhz(int mhz) {
+  if (refuseClock) return false;
+  freq = mhz;
+  return true;
+}
+unsigned expandFrame(const uint8_t* bytes) {
+  panelFront = *bytes;
+  return 1;
+}
+unsigned mapGray16Image(const uint8_t* bytes, bool&) { return expandFrame(bytes); }
+bool planDraw(RefreshMode, unsigned, unsigned, Draw& how) {
+  how = Draw::Du;
+  return true;
+}
+bool planGray16(bool, unsigned, unsigned, Draw& how) {
+  how = Draw::Du;
+  return true;
+}
+bool drawFront(Draw how, bool = false, const EpdRect* = nullptr) {
+  assert(freq == 320);
+  drawn.push_back(panelFront);
+  modes.push_back(how);
+  if (!failures) return true;
+  --failures;
+  return false;
+}
+
+using TaskHandle_t = void*;
+using SemaphoreHandle_t = void*;
+constexpr int pdPASS = 1, pdTRUE = 1, portMAX_DELAY = -1;
+#define pdMS_TO_TICKS(x) (x)
+int warnings = 0;
+#define LOG_ERR(...) (++warnings)
+#define LOG_DBG(...) ((void)0)
+bool allowTask = false, allowSemaphore = false, token = false, notified = false;
+int timeouts = 0, deletes = 0;
+void (*worker)(void*);
+struct Idle {};
+SemaphoreHandle_t xSemaphoreCreateBinary() { return allowSemaphore ? &token : nullptr; }
+void vSemaphoreDelete(SemaphoreHandle_t) { ++deletes; }
+int xTaskCreatePinnedToCore(void (*entry)(void*), const char*, int, void*, int, TaskHandle_t* handle, int) {
+  if (!allowTask) return 0;
+  worker = entry;
+  *handle = &notified;
+  return pdPASS;
+}
+void xTaskNotifyGive(TaskHandle_t) {
+  powerManager.setPowerSaving(true);  // an idle tick immediately after submission must not lower the clock
+  assert(!notified && !token && (freq == 320 || refuseClock));
+  notified = true;
+}
+void ulTaskNotifyTake(int, int) {
+  if (!notified) throw Idle{};
+  notified = false;
+}
+void xSemaphoreGive(SemaphoreHandle_t handle) {
+  if (handle == powerManager.modeMutex) return;
+  assert(!token);
+  token = true;
+}
+void runWorker() {
+  try {
+    worker(nullptr);
+  } catch (Idle&) {
+  }
+}
+int xSemaphoreTake(SemaphoreHandle_t handle, int ticks) {
+  if (handle == powerManager.modeMutex) return pdTRUE;
+  assert(ticks > 0);
+  if (timeouts) {
+    powerManager.setPowerSaving(true);  // pass delayed beyond the 3-second idle window
+    assert(freq == 320);
+    assert(!token && notified && !g_resyncPending && g_glassMatchesFront);
+    --timeouts;
+    return 0;
+  }
+  if (!token) runWorker();
+  assert(token);
+  token = false;
+  return pdTRUE;
+}
+
+#include "clock.inc"
+#include "driver.inc"
+
+int main() {
+  EpdBus bus;
+  EpdiyDriver panel;
+  uint8_t frame = 1;
+  const auto submit = [&]() { return panel.displayStart(bus, &frame, nullptr, RefreshMode::Fast, false); };
+  assert(!submit() && !g_passDone && !panel.supportsAsyncDisplay());  // no semaphore: inline
+  allowSemaphore = true;
+  assert(!submit() && deletes == 1 && !g_passDone);  // no task: clean up, draw inline
+  drawn.clear();
+  allowTask = true;
+  powerManager.setPowerSaving(true);
+  assert(freq == 80);
+  assert(submit() && panel.supportsAsyncDisplay() && drawn.empty());
+  frame = 2;    // SDK copied the submitted pixels into its own front buffer
+  runWorker();  // finishes before displayFinish or the next submission
+  assert(token && (drawn == std::vector<int>{1}));
+  powerManager.setPowerSaving(true);  // no next submission is needed to release the clock
+  assert(freq == 80);
+  bool consumed = false;
+  assert(panel.displayGray16ImageStart(bus, &frame, false, true, &consumed) && consumed && !token);
+  timeouts = 2;
+  frame = 3;
+  assert(submit());  // a timeout must not allow expandFrame(3) over the pending gray frame (2)
+  assert(!timeouts && warnings == 1 && g_resyncPending && !g_glassMatchesFront);
+  assert((drawn == std::vector<int>{1, 2}));
+  panel.requestResync(1);  // shares resync state with the worker
+  assert(!token && !notified && (drawn == std::vector<int>{1, 2, 3}));
+  frame = 4;
+  assert(submit());
+  panel.skipInitialResync();
+  assert(!token && !notified && !g_resyncPending && drawn.back() == 4);
+  frame = 5;
+  assert(submit());
+  panel.displayFinish(bus, &frame);
+  panel.displayFinish(bus, &frame);  // consumes the last token only once
+  assert(!token && !notified && (drawn == std::vector<int>{1, 2, 3, 4, 5}));
+  for (int failCount : {1, 2}) {
+    failures = failCount;
+    modes.clear();
+    drawn.clear();
+    frame = 6;
+    assert(panel.displayGray16ImageStart(bus, &frame, false, true, &consumed) && consumed);
+    frame = 7;
+    runWorker();  // no further keypress: retry the submitted snapshot, not the live UI
+    assert((drawn == std::vector<int>{6, 6}) && (modes == std::vector<Draw>{Draw::Du, Draw::Gc16All}));
+    assert(!failures && g_resyncPending == (failCount == 2));
+    panel.displayFinish(bus, &frame);
+    powerManager.setPowerSaving(true);
+    assert(freq == 80);
+  }
+  drawn.clear();
+  refuseClock = true;
+  assert(submit());  // a PLL error must not send a waveform at 80 MHz
+  panel.displayFinish(bus, &frame);
+  assert(drawn.empty() && g_resyncPending && !g_glassMatchesFront);
+}

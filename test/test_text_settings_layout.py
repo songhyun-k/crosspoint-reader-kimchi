@@ -62,6 +62,7 @@ harness = r"""
 #include <array>
 #include <cassert>
 #include <cstdio>
+#include <cmath>
 #include <string>
 #include <vector>
 namespace fui = freeink::ui;
@@ -70,6 +71,14 @@ struct GfxRenderer {
 """ + orientation + r"""
   Orientation orientation = Portrait;
   int panelWidth = 800, panelHeight = 480;
+  mutable bool physical = false;
+  bool uiScaleActive() const { return BoardConfig::ACTIVE.uiScale != 1.0f && !physical; }
+  int lp(int v) const { return static_cast<int>(lroundf(v / BoardConfig::ACTIVE.uiScale)); }
+  struct PhysicalScope {
+    const GfxRenderer& r; bool previous;
+    explicit PhysicalScope(const GfxRenderer& r) : r(r), previous(r.physical) { r.physical = true; }
+    ~PhysicalScope() { r.physical = previous; }
+  };
   Rect header{};
   mutable Rect preview{}, caption{};
   mutable std::string captionText;
@@ -394,7 +403,8 @@ int main() {
         checkStyleRowsFit(profile, orientation, metrics);
   for (const auto& profile : {BoardConfig::XTEINK_X3, BoardConfig::XTEINK_X3_UC8279, BoardConfig::XTEINK_X4,
                               BoardConfig::XTEINK_X4_PRO, BoardConfig::XTEINK_X4_CLASSIC, BoardConfig::STICKY,
-                              BoardConfig::PAPER_MONO, BoardConfig::METALIO_EINK4, BoardConfig::EEGO_A4,
+                              BoardConfig::PAPER_MONO, BoardConfig::METALIO_EINK4, BoardConfig::METALIO_EINK4_PLUS,
+                              BoardConfig::EEGO_A4,
                               BoardConfig::PICCO})
     for (auto orientation : {GfxRenderer::Portrait, GfxRenderer::PortraitInverted,
                              GfxRenderer::LandscapeClockwise, GfxRenderer::LandscapeCounterClockwise})

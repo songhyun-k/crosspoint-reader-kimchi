@@ -179,6 +179,7 @@ void XtcReaderActivity::renderPage() {
     }
     const uint8_t* plane1 = pageBuffer.get();
     const uint8_t* plane2 = plane1 + planeSize;
+    const GfxRenderer::PhysicalScope physical(renderer);
 
     auto getPixelValue = [&](uint16_t x, uint16_t y) -> uint8_t {
       const size_t colIndex = pageWidth - 1 - x;
@@ -258,6 +259,7 @@ void XtcReaderActivity::renderPage() {
     const auto error = xtc->loadPageStreaming(
         currentPage,
         [this, pageWidth](const uint8_t* data, const size_t size, const size_t offset) {
+          const GfxRenderer::PhysicalScope physical(renderer);
           xtc::drawMonochromeBand(data, size, offset, pageWidth, renderer);
         },
         bandBytes);

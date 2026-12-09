@@ -395,6 +395,12 @@ void forEachBaseSetting(SettingVisitor visit, void* context) {
                                    home_button::KEYS[i], StrId::STR_CAT_CONTROLS));
     }
   }
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  for (unsigned i = 0; i < 3; ++i) {
+    emit(SettingInfo::StaticEnum(shortcut_button::GESTURE_LABELS[i], shortcut_button::FIELDS[i],
+                                 home_button::ACTION_LABELS, shortcut_button::KEYS[i], StrId::STR_CAT_CONTROLS));
+  }
+#endif
 }
 
 size_t countBaseSettings() {

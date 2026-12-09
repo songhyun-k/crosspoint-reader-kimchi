@@ -17,6 +17,7 @@
 #include <cstring>
 #include <iterator>
 
+#include "BoardFontSizes.h"
 #include "BookFontSystem.h"
 #include "CrossPointSettings.h"
 #include "ReaderFontSizes.h"
@@ -136,9 +137,17 @@ void snapFontPointSizeTo(const uint8_t availablePointSize) {
   SETTINGS.saveToFile();
 }
 
-constexpr uint8_t kUiPointSize = 10;
+constexpr uint8_t kUiPointSize = scaledFontPointSize(10);
 static_assert(UI_10_FONT_ID == UI_12_FONT_ID && UI_10_FONT_ID == SMALL_FONT_ID,
               "kimchi UI roles share the same built-in Pretendard-derived 10pt font");
+
+// The size of a bitmap family to load for a UI slot. Bitmap families ship
+// fixed sizes, so a scaled board takes the nearest one (15 pt becomes 14 pt).
+uint8_t bitmapUiSize(const SdCardFontFamilyInfo& family, const uint8_t pointSize) {
+  if (KIMCHI_BOARD_UI_SCALE == 1.0f) return pointSize;
+  const SdCardFontFileInfo* nearest = family.findNearestSize(pointSize);
+  return nearest ? nearest->pointSize : pointSize;
+}
 
 }  // namespace
 
@@ -420,8 +429,9 @@ void SdCardFontSystem::setupUiFallbacks(GfxRenderer& renderer) {
   }
 
   // Use the persisted CSS variant id so UI and reader text share one prewarm set.
-  const int id = variantFontId(manager_.getFontId(familyName), kUiPointSize);
-  const int sdFontId = manager_.loadFamilyExtraSize(*family, renderer, kUiPointSize, id);
+  const uint8_t size = bitmapUiSize(*family, kUiPointSize);
+  const int id = variantFontId(manager_.getFontId(familyName), size);
+  const int sdFontId = manager_.loadFamilyExtraSize(*family, renderer, size, id);
   if (sdFontId != 0) {
     cpfontUiId_ = sdFontId;
     renderer.setFallbackFont(UI_10_FONT_ID, sdFontId);
@@ -477,13 +487,15 @@ const char* SdCardFontSystem::activeUiFontName() const {
 
 bool SdCardFontSystem::supportsUiFont(const SdCardFontFamilyInfo& family) {
   if (family.vector) return CROSSPOINT_VECTOR_FONTS;
-  return family.hasSize(kUiPointSize);
+  return family.hasSize(bitmapUiSize(family, kUiPointSize));
 }
 
 bool SdCardFontSystem::loadUiCpfonts(const SdCardFontFamilyInfo& family, GfxRenderer& renderer) {
   static constexpr size_t kMinInternalFree = 50 * 1024;
   renderer.removeFont(UI_10_FONT_ID);
-  if (!uiCpfonts_.loadFamilyVariant(family, renderer, kUiPointSize, UI_10_FONT_ID, builtinUiFont_)) return false;
+  if (!uiCpfonts_.loadFamilyVariant(family, renderer, bitmapUiSize(family, kUiPointSize), UI_10_FONT_ID,
+                                    builtinUiFont_))
+    return false;
   if (HalMemory::getInternalHeap().freeBytes < kMinInternalFree) {
     LOG_ERR("SDFS", "Not enough internal heap for the UI bitmap font");
     return false;
@@ -917,8 +929,7 @@ void SdCardFontSystem::setupTtfUiFallbacks(GfxRenderer& renderer) {
 void SdCardFontSystem::loadTtfFamily(const SdCardFontFamilyInfo& family, GfxRenderer& renderer,
                                      const bool registryWasDirty, const bool setupFallbacks) {
   // Keep sizes inherited from other families within the selectable vector range.
-  snapFontPointSizeTo(
-      snapToNearestPointSize(VECTOR_READER_POINT_SIZES, std::size(VECTOR_READER_POINT_SIZES), SETTINGS.fontPointSize));
+  snapFontPointSizeTo(std::clamp(SETTINGS.fontPointSize, MIN_VECTOR_READER_POINT_SIZE, MAX_VECTOR_READER_POINT_SIZE));
   const uint8_t size = SETTINGS.fontPointSize;
 
   // Already loaded, same family + size, and disk unchanged → nothing to do.

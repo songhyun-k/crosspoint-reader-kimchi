@@ -153,6 +153,8 @@ The index is created automatically the first time the Library is opened, and it 
 
 The File Transfer screen allows you to upload and manage files on the device. When you enter the screen, choose **Join a Network**, **Calibre Wireless**, or **Create Hotspot**. The reader then starts the web server for the selected mode. The screen also lists **OPDS Browser**, which opens your OPDS catalogs; with no server configured it opens the server list so you can add one (see [OPDS Servers](#365-opds-servers-multiple-libraries)). When the plugin system is off and a server is configured, OPDS Browser is on the Home screen instead.
 
+On USB mass-storage boards, including the **Metalio E-Ink 4 Plus development build**, choose **File Transfer → USB Drive** for a wired connection instead. Eject the drive on the computer before closing USB Drive on the reader or unplugging it.
+
 See the [web server docs](./docs/webserver.md) for more information on how to connect to the web server and upload files.
 
 The web interface also supports **WebDAV**, allowing you to mount the device as a network drive and manage files directly from your computer's file manager.
@@ -277,7 +279,7 @@ Settings are grouped into **System**, **Display**, **Reader**, **Controls**, **L
   - "Noto Sans" — built-in sans serif
   - Installed SD card families
 
-- **Reader Font Size**: Choose a point size. Built-in KoPubBatang is 14 pt; built-in Noto Sans offers 12, 14, 16 and 18 pt. On supported devices direct TTF/OTF/TTC families offer 8–22 pt. A `.cpfont` family offers its installed sizes.
+- **Reader Font Size**: Choose a point size. Built-in KoPubBatang is 14 pt; built-in Noto Sans offers 12, 14, 16 and 18 pt. On supported devices direct TTF/OTF/TTC families offer whole point sizes from 8 pt up to a device-dependent maximum. A `.cpfont` family offers its installed sizes.
 
 - **Reader Line Spacing**: Space added between lines, as a percentage of font size: 0%, +10%, +20% (default), +30%, +45%, +60%, or +75%.
 
@@ -686,6 +688,10 @@ This feature can be disabled in the **[Controls Settings](#363-controls)** to he
 ### Auto Page Turn
 
 Auto Page Turn automatically advances pages at a set interval, useful for hands-free reading. This feature can be enabled and configured from the **[Reader Menu](#5-reader-menu)** while reading an EPUB.
+
+### Pinch to Change Font Size (Metalio E-Ink4-Plus only)
+
+With touch reader controls on, spread two fingers apart on an EPUB page to step up to the next installed font size, or pinch them together to step down. The size is saved like the **Reader Font Size** setting. The selected font must have more than one size (for example, built-in Noto Sans). The default Kimchi KoPub Batang has only 14pt, so pinching does not change it.
 
 ### Tilt Page Turn (X3 only)
 

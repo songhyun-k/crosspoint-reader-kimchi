@@ -1,17 +1,21 @@
+#include <BoardConfig.h>
 #include <EpdFontFamily.h>
 #include <FontCacheManager.h>
 #include <FontDecompressor.h>
 #include <GfxRenderer.h>
 #include <GlyphBitmap.h>
+#include <ScaledFont.h>
 #include <SdCardFont.h>
 #include <ShapingTokens.h>
 #include <Utf8.h>
 #include <builtinFonts/kimchi_batang_14_regular.h>
+#include <builtinFonts/kimchi_ui_10_regular.h>
 #include <gtest/gtest.h>
 
 #include <algorithm>
 #include <array>
 #include <cstring>
+#include <thread>
 #include <vector>
 
 #include "test/xtc_memory/BinaryFixture.h"
@@ -106,6 +110,61 @@ class SyntheticBoldTest : public testing::Test {
   }
 };
 }  // namespace
+
+TEST(PlusKimchiReader, ScaledUiRetainsHangulAndPhysicalPagesDoNotRescaleTouches) {
+  HalDisplay panel;
+  panel.width = 1216;
+  panel.height = 684;
+  panel.stride = 152;
+  GfxRenderer renderer(panel);
+  BoardConfig::ACTIVE.uiScale = 1.5f;
+  renderer.begin();
+  BoardConfig::ACTIVE.uiScale = 1.0f;
+
+  ScaledFont scaled;
+  ASSERT_TRUE(scaled.init(renderer, kimchi_ui_10_regular, renderer.uiScale()));
+  const EpdFontFamily ui(15, scaled.font());
+  renderer.insertFont(7, ui);
+  // Returning from an SD font to the registered built-in must not need another scaled face.
+  renderer.removeFont(7);
+  renderer.insertFont(7, ui);
+  const auto& restored = renderer.getFontMap().at(7);
+  ASSERT_TRUE(restored.hasCodepoint(0xD55C));
+  EXPECT_TRUE(restored.needsSyntheticBold(B));
+  EpdGlyph scratch;
+  uint32_t index;
+  const auto* glyph = scaled.font()->getGlyph(0xD55C, scratch, &index);
+  ASSERT_NE(glyph, nullptr);
+  const GlyphBitmapSource source{scaled.font()->data, index};
+  const auto* first = renderer.getGlyphBitmap(source, glyph);
+  ASSERT_NE(first, nullptr);
+  EXPECT_TRUE(std::any_of(first, first + glyph->dataLength, [](uint8_t v) { return v != 0; }));
+  EXPECT_EQ(renderer.getGlyphBitmap(source, glyph), first);
+
+  for (auto o : {GfxRenderer::Portrait, GfxRenderer::PortraitInverted, GfxRenderer::LandscapeClockwise,
+                 GfxRenderer::LandscapeCounterClockwise}) {
+    renderer.setOrientation(o);
+    const bool portrait = o == GfxRenderer::Portrait || o == GfxRenderer::PortraitInverted;
+    EXPECT_EQ(renderer.getScreenWidth(), portrait ? 456 : 811);
+    EXPECT_EQ(renderer.getScreenHeight(), portrait ? 811 : 456);
+    int x, y, tx, ty;
+    renderer.tapToLogical(0.0f, 1.0f, x, y);
+    EXPECT_GE(x, 0);
+    EXPECT_LT(x, renderer.getScreenWidth());
+    EXPECT_GE(y, 0);
+    EXPECT_LT(y, renderer.getScreenHeight());
+    const GfxRenderer::PhysicalScope page(renderer);
+    EXPECT_EQ(renderer.getScreenWidth(), portrait ? 684 : 1216);
+    EXPECT_EQ(renderer.getScreenHeight(), portrait ? 1216 : 684);
+    int parallelWidth = 0;
+    std::thread layout([&] { parallelWidth = renderer.getScreenWidth(); });
+    layout.join();
+    EXPECT_EQ(parallelWidth, portrait ? 456 : 811);
+    renderer.tapToLogical(0.0f, 1.0f, tx, ty);
+    EXPECT_EQ(tx, x);
+    EXPECT_EQ(ty, y);
+  }
+}
 
 TEST_F(SyntheticBoldTest, RealBoldAndAliasesAndOverlayBitsUseTheCorrectPolicy) {
   const auto& fonts = renderer.getFontMap();
@@ -472,7 +531,8 @@ TEST_F(SyntheticBoldTest, RegularOnlyBuiltInKoreanUsesSameDecompressedBitmapForB
     cache.releaseSdFontCaches();
     renderer.clearScreen();
     renderer.drawText(6, 10, 10, "한글", true, B);
-    EXPECT_TRUE(std::any_of(panel.pixels.begin(), panel.pixels.end(), [](uint8_t p) { return p != 0xFF; }));
+    EXPECT_TRUE(std::any_of(panel.pixels.begin(), panel.pixels.begin() + panel.getBufferSize(),
+                            [](uint8_t p) { return p != 0xFF; }));
   }
   renderer.setFontCacheManager(nullptr);
 }

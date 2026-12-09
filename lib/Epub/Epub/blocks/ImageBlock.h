@@ -14,8 +14,7 @@ class ImageBlock final : public Block {
   int16_t getWidth() const { return width; }
   int16_t getHeight() const { return height; }
 
-  bool hasValidCache() const;
-  bool needsDecode() const;
+  bool needsDecode(const GfxRenderer& renderer, int x, int y) const;
   void renderPlaceholder(GfxRenderer& renderer, int x, int y) const;
   static void clearRenderFailures();
 
