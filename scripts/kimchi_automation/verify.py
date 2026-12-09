@@ -1,8 +1,8 @@
 """Local verification only. Use a dedicated checkout with its pinned recursive SDK.
 
 Mac prerequisites: Xcode CLT (C++20, zlib, expat), CMake >= 3.21, Ninja, Node,
-Python 3.11+ with the project requirements, esptool 5 (including C61), and the
-CI-pinned pioarduino outer and nested cores and tool packages. Provision PATH,
+Python 3.11+ with the project requirements, clang-format-21 (21.1.8, same as CI),
+esptool 5 (including C61), and the CI-pinned pioarduino cores and tool packages. Provision PATH,
 KIMCHI_SD_FONT_FIXTURES (generated font family directories), and optionally
 ARDUINOJSON_DIR (ArduinoJson/src). CMake fetches the project's pinned host deps.
 PlatformIO's project hooks patch its packages: provision a private writable
@@ -195,6 +195,21 @@ def command_failure(cmd, code, output, repo, tmp, logs):
                           + '\n' + output[-2000:], signature)
 
 
+def check_format(run, logs):
+    formatter='clang-format-21'
+    if not re.search(r'\bversion 21\.1\.8(?:\s|$)',run(formatter,'--version')):
+        unavailable('provision clang-format-21 version 21.1.8 to match CI')
+    # Keep the tracked-file scope identical to bin/clang-format-fix, without rewriting sources.
+    files=run('git','ls-files','-z','--exclude-standard','--','*.c','*.cpp','*.h','*.hpp',
+              ':(exclude,top)lib/EpdFont/builtinFonts/',':(exclude,top)lib/Epub/Epub/hyphenation/generated/',
+              ':(exclude,top)lib/uzlib/',':(exclude,top)lib/miniz/third_party/').removesuffix('\0').split('\0')
+    if not all(name and name.isprintable() for name in files):
+        unavailable('format check has no valid tracked C/C++ file list')
+    listing=logs/'clang-format-files.txt'
+    listing.write_text(''.join('./'+name+'\n' for name in files),encoding='utf-8')
+    run(formatter,'--style=file','--dry-run','--Werror',f'--files={listing}')
+
+
 def build_sandbox(repo, core, fixtures):
     if sys.platform != 'darwin':
         unavailable('unattended candidate execution requires the Mac build sandbox')
@@ -237,7 +252,7 @@ def verify(repo: Path, sha: str, kind: str, version: str, out: Path) -> None:
     for key in ('ARDUINOJSON_DIR', 'KIMCHI_SD_FONT_FIXTURES'):
         if os.environ.get(key):
             env[key] = str(Path(os.environ[key]).resolve())
-    for exe in ('git', 'c++', 'ninja', 'cmake', 'ctest', 'pio', 'esptool', 'node', 'python3'):
+    for exe in ('git', 'c++', 'ninja', 'cmake', 'ctest', 'pio', 'esptool', 'node', 'python3', 'clang-format-21'):
         if not shutil.which(exe):
             unavailable(f'missing executable: {exe}')
     (pio / 'home').mkdir(parents=True, exist_ok=True)
@@ -273,6 +288,7 @@ def verify(repo: Path, sha: str, kind: str, version: str, out: Path) -> None:
     require(not (repo / 'platformio.local.ini').exists(), 'local PlatformIO override in release checkout')
     require(not run('git', 'grep', '--recurse-submodules', '-IlE', '^(<{7}|>{7}|[|]{7}|={7})( |$)',
                     '--', '.', allow_nomatch=True), 'unresolved conflict marker')
+    check_format(run,logs)
     config = dict(json.loads(run('pio', 'project', 'config', '--json-output')))
     require(dict(config['crosspoint'])['version'] == version, 'configured version differs from request')
     for _, target, _ in targets:

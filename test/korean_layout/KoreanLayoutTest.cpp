@@ -355,9 +355,9 @@ TEST_F(KoreanLayoutTest, RealSectionCacheRebuildsOnSettingChangeAndKeepsVisibleP
     ASSERT_TRUE(unopened.getPageForParagraphIndex(1));
     ASSERT_TRUE(unopened.getParagraphIndexForPage(0));
     ASSERT_TRUE(unopened.getPageForListItemIndex(1));
-    for (uint8_t old : {0, 73, 77, 78, 79, 80, 103, 104, 105, 106, 0xFE - (73 - 28), 0xFE - (77 - 28),
-                        0xFE - (78 - 28), 0xFE - (79 - 28), 0xFE - (80 - 28), 0xFE - (103 - 28), 0xFE - (104 - 28),
-                        0xFE - (105 - 28), 0xFE - (106 - 28)}) {
+    for (uint8_t old : {0, 73, 77, 78, 79, 80, 103, 104, 105, 106, 0xFE - (73 - 28), 0xFE - (77 - 28), 0xFE - (78 - 28),
+                        0xFE - (79 - 28), 0xFE - (80 - 28), 0xFE - (103 - 28), 0xFE - (104 - 28), 0xFE - (105 - 28),
+                        0xFE - (106 - 28)}) {
       storage_test::files["cache/sections/0.bin"] = saved;
       storage_test::files["cache/sections/0.bin"].front() = old;
       EXPECT_FALSE(unopened.getPageForAnchor("end"));
@@ -411,7 +411,7 @@ TEST_F(KoreanLayoutTest, RealPartialCacheRejectsOldVersionsAndChangedSettings) {
   const auto saved = storage_test::files.at("cache/sections/0.bin");
   ASSERT_EQ(saved.front(), 0xFE - (107 - 28));
   for (uint8_t old : {0xFE - (77 - 28), 0xFE - (78 - 28), 0xFE - (79 - 28), 0xFE - (104 - 28), 0xFE - (105 - 28),
-                       0xFE - (106 - 28)}) {
+                      0xFE - (106 - 28)}) {
     storage_test::files["cache/sections/0.bin"].front() = old;
     EXPECT_FALSE(reopened.loadSectionFile(spec));
     storage_test::files["cache/sections/0.bin"] = saved;

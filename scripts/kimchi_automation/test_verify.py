@@ -3,13 +3,14 @@ from pathlib import Path
 import struct
 import tempfile
 import unittest
+from unittest.mock import Mock
 import xml.etree.ElementTree as ET
 
 if __package__:
-    from .verify import REQUIRED, check_config, check_image, check_report, command_failure, matrix, slot_limit
+    from .verify import REQUIRED, check_config, check_format, check_image, check_report, command_failure, matrix, slot_limit
     from .integrate import InfrastructureError
 else:
-    from verify import REQUIRED, check_config, check_image, check_report, command_failure, matrix, slot_limit
+    from verify import REQUIRED, check_config, check_format, check_image, check_report, command_failure, matrix, slot_limit
     from integrate import InfrastructureError
 
 
@@ -29,6 +30,17 @@ class VerificationTests(unittest.TestCase):
                 self.assertEqual(name, 'firmware.bin' if board == 'x4' else f'firmware-{board}.bin')
         with self.assertRaises(ValueError):
             list(matrix('master'))
+
+    def test_format_gate_pins_ci_version_and_never_rewrites_sources(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            logs=Path(tmp)
+            listing=logs/'clang-format-files.txt'
+            run=Mock(side_effect=['clang-format version 21.1.8\n','src/a.cpp\0test/a b.h\0',''])
+            check_format(run,logs)
+            self.assertEqual(listing.read_text(),'./src/a.cpp\n./test/a b.h\n')
+            self.assertEqual(run.call_args.args,('clang-format-21','--style=file','--dry-run','--Werror',f'--files={listing}'))
+            for results in (['clang-format version 23.1.0'],['clang-format version 21.1.8','']):
+                with self.assertRaises(InfrastructureError): check_format(Mock(side_effect=results),logs)
 
     def test_capacity_and_vendor_recovery_layout(self):
         import csv
